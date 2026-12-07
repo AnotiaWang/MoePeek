@@ -22,8 +22,6 @@ struct GlobalShortcutRecorder: View {
             } else {
                 lastAcceptedShortcut = shortcut
             }
-
-            SwapLanguagesShortcut.reconcileRegistrations()
         }
     }
 }
