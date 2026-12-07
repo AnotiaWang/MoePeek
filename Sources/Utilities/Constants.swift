@@ -160,25 +160,25 @@ enum SettingsTab: String, Defaults.Serializable {
 
 extension KeyboardShortcuts.Name {
     static let smartTranslation = Self("smartTranslation")
-    static let translateSelection = Self("translateSelection", default: .init(.d, modifiers: .option))
-    static let ocrScreenshot = Self("ocrScreenshot", default: .init(.s, modifiers: .option))
+    static let translateSelection = Self("translateSelection", initial: .init(.d, modifiers: .option))
+    static let ocrScreenshot = Self("ocrScreenshot", initial: .init(.s, modifiers: .option))
     static let silentOCR = Self("silentOCR")
-    static let inputTranslation = Self("inputTranslation", default: .init(.a, modifiers: .option))
-    static let clipboardTranslation = Self("clipboardTranslation", default: .init(.v, modifiers: .option))
-    static let swapLanguages: Self = {
-        let name = Self("swapLanguages", default: .init(.t, modifiers: .option))
+    static let inputTranslation = Self("inputTranslation", initial: .init(.a, modifiers: .option))
+    static let clipboardTranslation = Self("clipboardTranslation", initial: .init(.v, modifiers: .option))
+    @MainActor static let swapLanguages: Self = {
+        let name = Self("swapLanguages", initial: .init(.t, modifiers: .option))
         // Clear legacy or default bindings that conflict with popup or global actions.
         if let current = KeyboardShortcuts.getShortcut(for: name),
            SwapLanguagesShortcut.isReserved(current) {
             KeyboardShortcuts.setShortcut(nil, for: name)
         }
         KeyboardShortcuts.disable(name)
-        SwapLanguagesShortcut.restoreGlobalRegistrations()
         return name
     }()
 }
 
 /// Keeps the swap shortcut popup-local even though the package recorder uses global names.
+@MainActor
 enum SwapLanguagesShortcut {
     static let didChangeNotification = Notification.Name("SwapLanguagesShortcutDidChange")
 
@@ -242,20 +242,7 @@ enum SwapLanguagesShortcut {
     }
 
     static func recorderDidChange() {
-        reconcileRegistrations()
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
-    }
-
-    static func reconcileRegistrations() {
-        KeyboardShortcuts.disable(.swapLanguages)
-        restoreGlobalRegistrations()
-    }
-
-    /// `KeyboardShortcuts` unregisters by key combination rather than by name. Re-enable
-    /// the app-wide shortcuts after disabling or reverting this popup-local binding so a
-    /// rejected collision cannot leave an existing global shortcut inactive.
-    static func restoreGlobalRegistrations() {
-        KeyboardShortcuts.enable(globalShortcutNames)
     }
 
     static func matches(_ event: NSEvent) -> Bool {
