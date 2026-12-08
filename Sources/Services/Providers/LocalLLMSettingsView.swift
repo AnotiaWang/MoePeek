@@ -12,7 +12,7 @@ struct LocalLLMSettingsConfig {
 }
 
 /// Shared settings view for local LLM providers (LM Studio, Ollama).
-/// Renders the Anthropic-style Form layout with separate sections for API config,
+/// Renders a native macOS Grouped Form with separate sections for API config,
 /// parallel models, system prompt, and a download link.
 struct LocalLLMSettingsView: View {
     let config: LocalLLMSettingsConfig
@@ -25,17 +25,13 @@ struct LocalLLMSettingsView: View {
 
     @State private var availableModels: [String] = []
     @State private var isFetchingModels = false
+    @State private var modelFetchError: String?
     @State private var isTestingConnection = false
-    @State private var testResult: ConnectionTestResult?
+    @State private var testStatus: ConnectionTestStatus?
     @State private var baseURLText: String
     @State private var modelText: String
     @State private var enabledModelsState: Set<String>
     private let metaService = ModelMetadataService.shared
-
-    private enum ConnectionTestResult {
-        case success(latencyMs: Int)
-        case failure(message: String)
-    }
 
     init(
         config: LocalLLMSettingsConfig,
@@ -67,6 +63,7 @@ struct LocalLLMSettingsView: View {
             }
         )
     }
+
     private var enabledModels: Binding<Set<String>> {
         Binding(
             get: { enabledModelsState },
@@ -80,33 +77,69 @@ struct LocalLLMSettingsView: View {
     var body: some View {
         Form {
             Section("API Configuration") {
-                apiConfigurationSection
+                TextField("Base URL", text: $baseURLText, prompt: Text(verbatim: config.baseURLPlaceholder))
+                    .autocorrectionDisabled()
+
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        TextField("", text: model, prompt: Text("Model name"))
+                            .labelsHidden()
+                            .autocorrectionDisabled()
+
+                        ModelPickerAccessory(
+                            isFetching: isFetchingModels,
+                            models: availableModels,
+                            isFetchDisabled: baseURLText.isEmpty,
+                            selectedModel: model
+                        ) {
+                            Task { await fetchModels() }
+                        }
+                    }
+                } label: {
+                    Text("Default Model")
+                    if enabledModels.wrappedValue.isEmpty {
+                        Text("Used when no models are selected below.")
+                    }
+                }
+
+                if let error = modelFetchError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 ReasoningEffortPicker(key: reasoningEffortKey)
+
+                ConnectionTestRow(
+                    isTesting: isTestingConnection,
+                    isDisabled: baseURLText.isEmpty,
+                    status: testStatus
+                ) {
+                    Task { await testConnection() }
+                }
             }
 
-            Section("Parallel Models") {
+            Section {
                 ParallelModelsList(
                     fetchedModels: availableModels,
                     enabledModels: enabledModels,
                     metaService: metaService,
                     defaultModel: modelText
                 )
-
+            } header: {
+                Text("Parallel Models")
+            } footer: {
                 if !enabledModels.wrappedValue.isEmpty {
-                    Text("Running multiple local models in parallel requires sufficient VRAM. \(config.providerName) may swap models causing increased latency.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Label(
+                        "Running multiple local models in parallel requires sufficient VRAM. \(config.providerName) may swap models causing increased latency.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.orange)
                 }
             }
 
-            Section("System Prompt") {
-                TextEditor(text: Defaults.binding(systemPromptKey))
-                    .font(.system(.body, design: .monospaced))
-                    .frame(height: 80)
-                Text("Use {targetLang} as a placeholder for the target language.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            SystemPromptSection(key: systemPromptKey)
 
             if let downloadURL = URL(string: config.downloadURL) {
                 Section {
@@ -121,7 +154,8 @@ struct LocalLLMSettingsView: View {
         .onChange(of: baseURLText) { _, newValue in
             Defaults[baseURLKey] = newValue
             availableModels = []
-            testResult = nil
+            modelFetchError = nil
+            testStatus = nil
         }
         .onReceive(Defaults.publisher(baseURLKey).map(\.newValue)) { newValue in
             if baseURLText != newValue { baseURLText = newValue }
@@ -140,131 +174,38 @@ struct LocalLLMSettingsView: View {
         }
     }
 
-    // MARK: - Sections
-
-    @ViewBuilder
-    private var apiConfigurationSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Base URL")
-                    .font(.subheadline.bold())
-                TextField(config.baseURLPlaceholder, text: $baseURLText)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Default Model")
-                    .font(.subheadline.bold())
-                HStack(spacing: 4) {
-                    TextField("Model name", text: model)
-                        .textFieldStyle(.roundedBorder)
-                    localModelFetchAccessory
-                }
-                if enabledModels.wrappedValue.isEmpty {
-                    Text("Used when no models are selected below.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    Task { await testConnection() }
-                } label: {
-                    Label("Test Connection", systemImage: "bolt.horizontal")
-                }
-                .disabled(baseURLText.isEmpty || isTestingConnection)
-
-                if isTestingConnection {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-
-                if let result = testResult {
-                    switch result {
-                    case .success(let latencyMs):
-                        Label("Connection successful (\(latencyMs)ms)", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
-                    case .failure(let message):
-                        Label(message, systemImage: "xmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .font(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var localModelFetchAccessory: some View {
-        if isFetchingModels {
-            ProgressView()
-                .controlSize(.small)
-        } else if !availableModels.isEmpty {
-            HStack(spacing: 2) {
-                Menu {
-                    ForEach(availableModels, id: \.self) { id in
-                        Button(id) { model.wrappedValue = id }
-                    }
-                } label: {
-                    Image(systemName: "chevron.down.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-
-                Button {
-                    Task { await fetchModels() }
-                } label: {
-                    Image(systemName: "arrow.clockwise.circle")
-                }
-                .buttonStyle(.borderless)
-                .help("Refresh model list")
-            }
-        } else {
-            Button {
-                Task { await fetchModels() }
-            } label: {
-                Image(systemName: "arrow.clockwise.circle")
-            }
-            .buttonStyle(.borderless)
-            .disabled(baseURLText.isEmpty)
-            .help("Fetch available models")
-        }
-    }
-
     // MARK: - Actions
 
     @MainActor
     private func testConnection() async {
         isTestingConnection = true
+        testStatus = nil
         defer { isTestingConnection = false }
         let trimmed = baseURLText.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let pingURL = URL(string: "\(trimmed)\(config.serverCheckPath)") else {
-            testResult = .failure(message: "Invalid URL")
+            testStatus = .failure(message: String(localized: "Invalid URL"))
             return
         }
         var request = URLRequest(url: pingURL)
         request.timeoutInterval = 3
-        let start = CFAbsoluteTimeGetCurrent()
+        let start = ContinuousClock.now
         do {
             let (_, response) = try await translationURLSession.data(for: request)
-            let elapsed = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            let elapsed = Int((ContinuousClock.now - start) / .milliseconds(1))
             if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                testResult = .success(latencyMs: elapsed)
+                testStatus = .success(latencyMs: elapsed)
             } else {
-                testResult = .failure(message: "Server returned non-200 status")
+                testStatus = .failure(message: String(localized: "Server returned non-200 status"))
             }
         } catch {
-            testResult = .failure(message: error.localizedDescription)
+            testStatus = .failure(message: error.localizedDescription)
         }
     }
 
     @MainActor
     private func fetchModels(silent: Bool = false) async {
         isFetchingModels = true
+        modelFetchError = nil
         defer { isFetchingModels = false }
         do {
             availableModels = try await fetchModelsFromProvider()
@@ -272,7 +213,9 @@ struct LocalLLMSettingsView: View {
                 model.wrappedValue = availableModels[0]
             }
         } catch {
-            if !silent { testResult = .failure(message: error.localizedDescription) }
+            if !silent {
+                modelFetchError = error.localizedDescription
+            }
         }
     }
 }

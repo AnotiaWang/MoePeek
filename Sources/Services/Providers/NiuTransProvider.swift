@@ -97,26 +97,34 @@ private struct NiuTransResponse: Decodable {
 private struct NiuTransSettingsView: View {
     let provider: NiuTransProvider
 
-    private var apiKey: Binding<String> { Defaults.binding(provider.apiKeyKey) }
+    @Default private var apiKey: String
+
+    init(provider: NiuTransProvider) {
+        self.provider = provider
+        self._apiKey = Default(provider.apiKeyKey)
+    }
 
     var body: some View {
         Form {
             Section("API Configuration") {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("API Key")
-                            .font(.subheadline.bold())
-                        SecureField("Enter NiuTrans API Key", text: apiKey)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                SecureField("API Key", text: $apiKey, prompt: Text("Enter NiuTrans API Key"))
+                    .autocorrectionDisabled()
+
+                ProviderConnectionTestRow(
+                    isDisabled: apiKey.isEmpty,
+                    resetKey: apiKey
+                ) {
+                    try await probeTranslationProvider(provider)
                 }
             }
 
-            Section {
-                Link(destination: URL(string: "https://niutrans.com/cloud")!) {
-                    Label("Get an API key at niutrans.com", systemImage: "arrow.up.right.square")
+            if let url = URL(string: "https://niutrans.com/cloud") {
+                Section {
+                    Link(destination: url) {
+                        Label("Get an API key at niutrans.com", systemImage: "arrow.up.right.square")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
             }
         }
         .formStyle(.grouped)

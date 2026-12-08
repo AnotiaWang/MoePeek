@@ -9,23 +9,23 @@ struct ReasoningEffortPicker: View {
     }
 
     var body: some View {
-        Picker("Reasoning Effort", selection: $effort) {
+        Picker(selection: $effort) {
             Text("Default").tag(ReasoningEffort.default)
             Text("Minimal").tag(ReasoningEffort.minimal)
             Text("Low").tag(ReasoningEffort.low)
             Text("Medium").tag(ReasoningEffort.medium)
             Text("High").tag(ReasoningEffort.high)
+        } label: {
+            Text("Reasoning Effort")
+            Text("Use a non-default effort only if all selected models support it.")
         }
-        Text("Use a non-default effort only if all selected models support it.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
     }
 }
 
 /// Reusable OpenAI-compatible provider settings.
-/// - `compact: false` (default): renders the full Anthropic-style Form with separate sections
-///   for API config, parallel models, system prompt, and an optional external link.
-/// - `compact: true`: renders only the API configuration fields VStack (used in onboarding).
+/// - `compact: false` (default): renders a native macOS Grouped Form with direct rows for API config,
+///   parallel models, system prompt, and an optional external link.
+/// - `compact: true`: renders only the stacked API configuration fields (used in onboarding).
 struct OpenAIConfigFields: View {
     let provider: OpenAICompatibleProvider
     var compact: Bool = false
@@ -56,6 +56,7 @@ struct OpenAIConfigFields: View {
             }
         )
     }
+
     private var enabledModels: Binding<Set<String>> {
         Binding(
             get: { enabledModelsState },
@@ -82,100 +83,81 @@ struct OpenAIConfigFields: View {
     }
 
     var body: some View {
-        if compact {
-            apiConfigurationSection
-        } else {
-            Form {
-                Section("API Configuration") {
-                    apiConfigurationSection
-                    ReasoningEffortPicker(key: provider.reasoningEffortKey)
-                }
-
-                Section("Parallel Models") {
-                    ParallelModelsList(
-                        fetchedModels: filteredModels,
-                        enabledModels: enabledModels,
-                        metaService: metaService,
-                        defaultModel: modelText
-                    )
-                }
-
-                Section("System Prompt") {
-                    TextEditor(text: Defaults.binding(provider.systemPromptKey))
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 80)
-                    Text("Use {targetLang} as a placeholder for the target language.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let urlString = provider.guideURL, let url = URL(string: urlString) {
+        Group {
+            if compact {
+                compactAPIConfiguration
+            } else {
+                Form {
                     Section {
-                        Link(destination: url) {
-                            Label("Get API Key from \(provider.displayName)", systemImage: "arrow.up.right.square")
+                        TextField("Base URL", text: $baseURLText, prompt: Text(verbatim: provider.baseURLKey.defaultValue))
+                            .autocorrectionDisabled()
+
+                        SecureField("API Key", text: $apiKeyText, prompt: Text(verbatim: "sk-..."))
+                            .autocorrectionDisabled()
+
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                TextField("", text: model, prompt: Text(verbatim: provider.modelKey.defaultValue))
+                                    .labelsHidden()
+                                    .autocorrectionDisabled()
+
+                                ModelFetchAccessory(
+                                    connectionManager: connectionManager,
+                                    model: model,
+                                    baseURL: baseURLText,
+                                    apiKey: apiKeyText,
+                                    extraHeaders: provider.extraHeaders
+                                )
+                            }
+                        } label: {
+                            Text("Default Model")
+                            if enabledModels.wrappedValue.isEmpty {
+                                Text("Used when no models are selected below.")
+                            }
                         }
-                        .font(.caption)
+
+                        if let error = connectionManager.modelFetchError {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        ReasoningEffortPicker(key: provider.reasoningEffortKey)
+
+                        ConnectionTestView(
+                            connectionManager: connectionManager,
+                            baseURL: baseURLText,
+                            apiKey: apiKeyText,
+                            model: model.wrappedValue,
+                            extraHeaders: provider.extraHeaders
+                        )
+                    } header: {
+                        Text("API Configuration")
+                    }
+
+                    Section("Parallel Models") {
+                        ParallelModelsList(
+                            fetchedModels: filteredModels,
+                            enabledModels: enabledModels,
+                            metaService: metaService,
+                            defaultModel: modelText
+                        )
+                    }
+
+                    SystemPromptSection(key: provider.systemPromptKey)
+
+                    if let urlString = provider.guideURL, let url = URL(string: urlString) {
+                        Section {
+                            Link(destination: url) {
+                                Label("Get API Key from \(provider.displayName)", systemImage: "arrow.up.right.square")
+                            }
+                            .font(.caption)
+                        }
                     }
                 }
+                .formStyle(.grouped)
             }
-            .formStyle(.grouped)
-        }
-    }
-
-    // MARK: - Sections
-
-    @ViewBuilder
-    private var apiConfigurationSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Base URL")
-                    .font(.subheadline.bold())
-                TextField(provider.baseURLKey.defaultValue, text: $baseURLText)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("API Key")
-                    .font(.subheadline.bold())
-                SecureField("sk-...", text: $apiKeyText)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Default Model")
-                    .font(.subheadline.bold())
-                HStack(spacing: 4) {
-                    TextField(provider.modelKey.defaultValue, text: model)
-                        .textFieldStyle(.roundedBorder)
-
-                    ModelFetchAccessory(
-                        connectionManager: connectionManager,
-                        model: model,
-                        baseURL: baseURLText,
-                        apiKey: apiKeyText,
-                        extraHeaders: provider.extraHeaders
-                    )
-                }
-                if !compact, enabledModels.wrappedValue.isEmpty {
-                    Text("Used when no models are selected below.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let error = connectionManager.modelFetchError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.caption)
-                        .lineLimit(2)
-                }
-            }
-
-            ConnectionTestView(
-                connectionManager: connectionManager,
-                baseURL: baseURLText,
-                apiKey: apiKeyText,
-                model: model.wrappedValue,
-                extraHeaders: provider.extraHeaders
-            )
         }
         .onChange(of: baseURLText) { _, newValue in
             Defaults[provider.baseURLKey] = newValue
@@ -214,6 +196,61 @@ struct OpenAIConfigFields: View {
             }
         }
     }
+
+    // MARK: - Compact Layout (Onboarding)
+
+    @ViewBuilder
+    private var compactAPIConfiguration: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Base URL")
+                    .font(.subheadline.weight(.medium))
+                TextField(provider.baseURLKey.defaultValue, text: $baseURLText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("API Key")
+                    .font(.subheadline.weight(.medium))
+                SecureField("sk-...", text: $apiKeyText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Default Model")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 4) {
+                    TextField(provider.modelKey.defaultValue, text: model)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+
+                    ModelFetchAccessory(
+                        connectionManager: connectionManager,
+                        model: model,
+                        baseURL: baseURLText,
+                        apiKey: apiKeyText,
+                        extraHeaders: provider.extraHeaders
+                    )
+                }
+                if let error = connectionManager.modelFetchError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                        .lineLimit(2)
+                }
+            }
+
+            ConnectionTestView(
+                connectionManager: connectionManager,
+                baseURL: baseURLText,
+                apiKey: apiKeyText,
+                model: model.wrappedValue,
+                extraHeaders: provider.extraHeaders
+            )
+        }
+    }
 }
 
 // MARK: - Model Checkbox Row
@@ -227,40 +264,48 @@ struct ModelCheckboxRow: View {
     var metaMatch: ModelMetadataService.MetaMatch? = nil
     let onToggle: () -> Void
 
-    var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 6) {
-                if isDefault {
-                    Image(systemName: "checkmark.square.fill")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: isEnabled ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(isEnabled ? Color.accentColor : .secondary)
-                }
-                Text(modelID)
-                    .lineLimit(1)
-                if isDefault {
-                    Text("(default)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                if isUnknown && metaMatch == nil && !isDefault {
-                    Text("(unknown)")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                Spacer()
-                if let match = metaMatch {
-                    ModelCapabilityBadges(match: match)
+    private var toggleBinding: Binding<Bool> {
+        Binding(
+            get: { isDefault || isEnabled },
+            set: { _ in
+                if !isDefault {
+                    onToggle()
                 }
             }
-            .contentShape(Rectangle())
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Toggle(isOn: toggleBinding) {
+                HStack(spacing: 4) {
+                    Text(modelID)
+                        .lineLimit(1)
+                    if isDefault {
+                        Text("(default)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("Default model"))
+                    }
+                    if isUnknown && metaMatch == nil && !isDefault {
+                        Text("(unknown)")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(isDisabled || isDefault)
+
+            Spacer(minLength: 4)
+
+            if let match = metaMatch {
+                ModelCapabilityBadges(match: match)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled || isDefault)
         .opacity(isDisabled ? 0.5 : 1)
         .padding(.vertical, 2)
         .padding(.horizontal, 4)
@@ -287,18 +332,21 @@ private struct ModelCapabilityBadges: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .help(LocalizedStringKey("Supports tool calling"))
+                    .accessibilityLabel(Text("Supports tool calling"))
             }
             if meta.reasoning {
                 Image(systemName: "brain")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .help(LocalizedStringKey("Supports reasoning / chain-of-thought"))
+                    .accessibilityLabel(Text("Supports reasoning / chain-of-thought"))
             }
             if isApproximate {
                 Image(systemName: "questionmark.circle")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .help(LocalizedStringKey("Capability info based on approximate match and may be inaccurate"))
+                    .accessibilityLabel(Text("Approximate capability match"))
             }
         }
         .opacity(isApproximate ? 0.6 : 1)

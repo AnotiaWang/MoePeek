@@ -137,75 +137,74 @@ private struct DeepLXResponse: Decodable {
 private struct DeepLXSettingsView: View {
     let provider: DeepLXProvider
 
-    private var baseURL: Binding<String> { Defaults.binding(provider.baseURLKey) }
-    private var authToken: Binding<String> { Defaults.binding(provider.authTokenKey) }
-    private var endpoint: Binding<DeepLXProvider.Endpoint> {
-        Binding(
-            get: { Defaults[provider.endpointKey] },
-            set: { Defaults[provider.endpointKey] = $0 }
-        )
+    @Default private var baseURL: String
+    @Default private var authToken: String
+    @Default private var endpoint: DeepLXProvider.Endpoint
+
+    init(provider: DeepLXProvider) {
+        self.provider = provider
+        self._baseURL = Default(provider.baseURLKey)
+        self._authToken = Default(provider.authTokenKey)
+        self._endpoint = Default(provider.endpointKey)
+    }
+
+    private var endpointDescription: LocalizedStringKey {
+        switch endpoint {
+        case .free:
+            "Simulates DeepL iOS client. No authentication required. Rate limits (HTTP 429) may apply."
+        case .pro:
+            "Uses DeepL Pro session. Requires `dl_session` cookie configured on the DeepLX server."
+        case .official:
+            "Uses DeepL official API (`/v2`). Requires `authKey` configured on the DeepLX server."
+        }
     }
 
     var body: some View {
         Form {
-            Section("API Configuration") {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Server URL")
-                            .font(.subheadline.bold())
-                        TextField("https://api.deeplx.org/your-api-key", text: baseURL)
-                            .textFieldStyle(.roundedBorder)
-                        Text("For api.deeplx.org, include your API key in the URL.\nFor self-hosted: `http://localhost:1188`\nDo not include /translate path suffix.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            Section {
+                TextField("Server URL", text: $baseURL, prompt: Text(verbatim: "https://api.deeplx.org/your-api-key"))
+                    .autocorrectionDisabled()
+
+                Picker(selection: $endpoint) {
+                    ForEach(DeepLXProvider.Endpoint.allCases, id: \.self) { ep in
+                        Text(ep.displayName).tag(ep)
                     }
-
-                    VStack(alignment: .leading, spacing: 4) {
+                } label: {
+                    HStack(spacing: 6) {
                         Text("Endpoint")
-                            .font(.subheadline.bold())
-                        Picker("Endpoint", selection: endpoint) {
-                            ForEach(DeepLXProvider.Endpoint.allCases, id: \.self) { ep in
-                                Text(ep.displayName).tag(ep)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-
-                        Text(endpoint.wrappedValue.path)
+                        Text(verbatim: endpoint.path)
                             .font(.caption.monospaced())
                             .foregroundStyle(.tertiary)
-
-                        Group {
-                            switch endpoint.wrappedValue {
-                            case .free:
-                                Text("Simulates DeepL iOS client. No authentication required. Rate limits (HTTP 429) may apply.")
-                            case .pro:
-                                Text("Uses DeepL Pro session. Requires `dl_session` cookie configured on the DeepLX server.")
-                            case .official:
-                                Text("Uses DeepL official API (`/v2`). Requires `authKey` configured on the DeepLX server.")
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     }
+                    Text(endpointDescription)
+                }
+                .pickerStyle(.segmented)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Access Token")
-                            .font(.subheadline.bold())
-                        SecureField("Optional", text: authToken)
-                            .textFieldStyle(.roundedBorder)
-                        Text("Protects your self-hosted DeepLX server. Set via `--token` flag or `TOKEN` environment variable.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                SecureField("Access Token", text: $authToken, prompt: Text("Optional"))
+                    .autocorrectionDisabled()
+
+                ProviderConnectionTestRow(
+                    isDisabled: baseURL.trimmingCharacters(in: .whitespaces).isEmpty,
+                    resetKey: "\(baseURL)|\(endpoint.rawValue)|\(authToken)"
+                ) {
+                    try await probeTranslationProvider(provider)
+                }
+            } header: {
+                Text("API Configuration")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("For api.deeplx.org, include your API key in the URL. For self-hosted: `http://localhost:1188` (do not include the /translate path suffix).")
+                    Text("Access Token protects your self-hosted DeepLX server. Set via `--token` flag or `TOKEN` environment variable.")
                 }
             }
 
-            Section {
-                Link(destination: URL(string: "https://github.com/OwO-Network/DeepLX")!) {
-                    Label("Learn more about DeepLX", systemImage: "arrow.up.right.square")
+            if let url = URL(string: "https://github.com/OwO-Network/DeepLX") {
+                Section {
+                    Link(destination: url) {
+                        Label("Learn more about DeepLX", systemImage: "arrow.up.right.square")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
             }
         }
         .formStyle(.grouped)

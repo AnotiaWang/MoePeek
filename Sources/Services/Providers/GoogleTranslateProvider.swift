@@ -105,10 +105,6 @@ private struct GoogleTranslateSettingsView: View {
     @Default(.googleProxyHost) private var proxyHost
     @Default(.googleProxyPort) private var proxyPort
 
-    @State private var testID: UUID?
-    @State private var testMessage: String?
-    @State private var testSucceeded = false
-
     private var proxyError: String? {
         do {
             _ = try GoogleTranslateProvider.proxySettings.configuration()
@@ -120,76 +116,49 @@ private struct GoogleTranslateSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Status") {
+            Section {
                 Label("Free, no API key needed.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .font(.callout)
+            } header: {
+                Text("Status")
+            } footer: {
                 Text("Uses unofficial Google Translate API, may be rate-limited.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            Section("HTTP Proxy") {
+
+            Section {
                 Toggle("Use a custom HTTP proxy", isOn: $proxyEnabled)
                 if proxyEnabled {
-                    TextField("Proxy Host", text: $proxyHost)
-                    TextField("Proxy Port", text: $proxyPort)
-                    Text("For a local proxy, use 127.0.0.1 and its HTTP or mixed port. Authentication is not supported.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    TextField("Proxy Host", text: $proxyHost, prompt: Text(verbatim: "127.0.0.1"))
+                        .autocorrectionDisabled()
+                    TextField("Proxy Port", text: $proxyPort, prompt: Text(verbatim: "7890"))
+                        .autocorrectionDisabled()
                     if let proxyError {
                         Label(proxyError, systemImage: "exclamationmark.circle")
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
                 }
-                Text("Applies only to Google Translate. When disabled, existing system and per-app proxy routing is used.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                HStack {
-                    Button {
-                        testMessage = nil
-                        testID = UUID()
-                    } label: {
-                        Label("Test Connection", systemImage: "bolt.horizontal")
+            } header: {
+                Text("HTTP Proxy")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if proxyEnabled {
+                        Text("For a local proxy, use 127.0.0.1 and its HTTP or mixed port. Authentication is not supported.")
                     }
-                    .disabled(testID != nil || proxyError != nil)
-                    if testID != nil {
-                        ProgressView().controlSize(.small)
-                    }
+                    Text("Applies only to Google Translate. When disabled, existing system and per-app proxy routing is used.")
                 }
-                if let testMessage {
-                    Label(testMessage, systemImage: testSucceeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(testSucceeded ? .green : .red)
-                        .font(.caption)
-                        .textSelection(.enabled)
+            }
+
+            Section {
+                ProviderConnectionTestRow(
+                    isDisabled: proxyError != nil,
+                    resetKey: "\(proxyEnabled)|\(proxyHost)|\(proxyPort)"
+                ) {
+                    _ = try await GoogleTranslateProvider().translate("Hello", from: "en", to: "zh-Hans")
                 }
             }
         }
         .formStyle(.grouped)
-        .task(id: testID) {
-            guard let currentTestID = testID else { return }
-            do {
-                _ = try await GoogleTranslateProvider().translate("Hello", from: "en", to: "zh-Hans")
-                guard !Task.isCancelled, testID == currentTestID else { return }
-                testSucceeded = true
-                testMessage = String(localized: "Connection successful")
-            } catch {
-                guard !Task.isCancelled, testID == currentTestID else { return }
-                testSucceeded = false
-                testMessage = error.localizedDescription
-            }
-            testID = nil
-        }
-        .onChange(of: proxyEnabled) { resetTest() }
-        .onChange(of: proxyHost) { resetTest() }
-        .onChange(of: proxyPort) { resetTest() }
-        .onDisappear { resetTest() }
-    }
-
-    private func resetTest() {
-        testID = nil
-        testMessage = nil
     }
 }

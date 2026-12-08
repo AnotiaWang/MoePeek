@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// Reusable parallel model selection list with search, toggle, and custom model input.
-/// Shared between OpenAIConfigFields and AnthropicSettingsView.
+/// Shared between OpenAIConfigFields, AnthropicSettingsView, and LocalLLMSettingsView.
 ///
 /// Layout: Selected section (default model locked + user-picked models) above
 /// the full All Models list where checked items remain visible for comparison.
 struct ParallelModelsList: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     /// All fetched model IDs (already sorted/filtered by caller).
     let fetchedModels: [String]
     /// Binding to the set of user-enabled model IDs (excludes default model).
@@ -47,8 +49,16 @@ struct ParallelModelsList: View {
         defaultModelInList || !selectedModels.isEmpty
     }
 
+    private var hasReachedLimit: Bool {
+        enabledModels.count >= maxParallelModels
+    }
+
+    private var searchBorderColor: Color {
+        colorSchemeContrast == .increased ? Color(nsColor: .tertiaryLabelColor) : Color(nsColor: .separatorColor)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             // Header
             HStack {
                 Text("Select models to run in parallel during translation.")
@@ -70,7 +80,7 @@ struct ParallelModelsList: View {
                     Text("Selected")
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                        .padding(.top, 2)
 
                     if defaultModelInList {
                         ModelCheckboxRow(
@@ -112,8 +122,39 @@ struct ParallelModelsList: View {
                         .foregroundStyle(.secondary)
                 }
 
-                TextField("Search models…", text: $modelSearchQuery)
-                    .textFieldStyle(.roundedBorder)
+                // Native-styled search field with magnifying glass & clear button
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+
+                    TextField("Search models…", text: $modelSearchQuery)
+                        .textFieldStyle(.plain)
+                        .autocorrectionDisabled()
+
+                    if !modelSearchQuery.isEmpty {
+                        Button {
+                            modelSearchQuery = ""
+                        } label: {
+                            Label("Clear search", systemImage: "xmark.circle.fill")
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Clear search")
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(searchBorderColor, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                )
 
                 if searchFilteredModels.isEmpty && !modelSearchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text("No models match your search.")
@@ -122,14 +163,14 @@ struct ParallelModelsList: View {
                         .padding(.vertical, 8)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(searchFilteredModels, id: \.self) { modelID in
                                 let isDefaultRow = modelID == defaultModel && defaultModelInList
                                 ModelCheckboxRow(
                                     modelID: modelID,
                                     isEnabled: enabledModels.contains(modelID) || isDefaultRow,
                                     isUnknown: !fetchedModels.contains(modelID) && !isDefaultRow,
-                                    isDisabled: !enabledModels.contains(modelID) && !isDefaultRow && enabledModels.count >= maxParallelModels,
+                                    isDisabled: !enabledModels.contains(modelID) && !isDefaultRow && hasReachedLimit,
                                     isDefault: isDefaultRow,
                                     metaMatch: metaService.meta(for: modelID),
                                     onToggle: { if !isDefaultRow { toggleModel(modelID) } }
@@ -142,18 +183,27 @@ struct ParallelModelsList: View {
             }
 
             // Add custom model
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 TextField(String(localized: "Add custom model…"), text: $customModelInput)
                     .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
                     .onSubmit { addCustomModel() }
 
                 Button {
                     addCustomModel()
                 } label: {
-                    Image(systemName: "plus.circle")
+                    Label("Add custom model", systemImage: "plus.circle")
+                        .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .disabled(customModelInput.trimmingCharacters(in: .whitespaces).isEmpty || enabledModels.count >= maxParallelModels)
+                .help("Add custom model")
+                .disabled(customModelInput.trimmingCharacters(in: .whitespaces).isEmpty || hasReachedLimit)
+            }
+
+            if hasReachedLimit {
+                Label("Maximum of \(maxParallelModels) additional parallel models reached.", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
 
             let totalCount = enabledModels.subtracting([defaultModel]).count + (defaultModelInList ? 1 : 0)
@@ -175,7 +225,6 @@ struct ParallelModelsList: View {
             }
         }
         .onAppear {
-            // Clean up: remove default model from enabledModels if present (it's implicit now)
             if enabledModels.contains(defaultModel) {
                 enabledModels.remove(defaultModel)
             }

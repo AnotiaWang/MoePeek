@@ -17,53 +17,60 @@ struct AboutSettingsView: View {
 
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
+                .interpolation(.high)
                 .frame(width: 96, height: 96)
+                .accessibilityHidden(true)
 
             Text("MoePeek")
                 .font(.title.bold())
 
             Text("Version \(appVersion) (\(buildNumber))")
                 .foregroundStyle(.secondary)
+                .textSelection(.enabled)
 
-            Text("Copyright © 2025-2026 MoePeek. All rights reserved.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-
-            Text("Licensed under AGPL-3.0")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            VStack(spacing: 4) {
+                Text("Copyright © 2025-2026 MoePeek. All rights reserved.")
+                Text("Licensed under AGPL-3.0")
+            }
+            .font(.caption)
+            .foregroundStyle(.tertiary)
 
             if let updaterController {
                 @Bindable var updater = updaterController
 
-                Divider()
-                    .padding(.horizontal, 40)
+                VStack(spacing: 12) {
+                    Divider()
 
-                HStack(spacing: 16) {
-                    Button("Check for Updates...") {
+                    Button("Check for Updates…") {
                         updater.checkForUpdates()
                     }
                     .disabled(!updater.canCheckForUpdates)
 
                     Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
                 }
+                .frame(maxWidth: 360)
+                .padding(.top, 4)
             }
 
             Spacer()
 
-            HStack(spacing: 16) {
-                Link(destination: URL(string: "https://github.com/cosZone/MoePeek/issues")!) {
-                    Label("Issue Feedback", systemImage: "ladybug")
+            HStack(spacing: 20) {
+                if let issuesURL = URL(string: "https://github.com/cosZone/MoePeek/issues") {
+                    Link(destination: issuesURL) {
+                        Label("Issue Feedback", systemImage: "ladybug")
+                    }
                 }
-                .buttonStyle(.link)
 
-                Link(destination: URL(string: "https://github.com/cosZone/MoePeek/discussions")!) {
-                    Label("Community Discussions", systemImage: "bubble.left.and.bubble.right")
+                if let discussionsURL = URL(string: "https://github.com/cosZone/MoePeek/discussions") {
+                    Link(destination: discussionsURL) {
+                        Label("Community Discussions", systemImage: "bubble.left.and.bubble.right")
+                    }
                 }
-                .buttonStyle(.link)
             }
-            .padding(.bottom, 16)
+            .font(.callout)
+            .padding(.bottom, 20)
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

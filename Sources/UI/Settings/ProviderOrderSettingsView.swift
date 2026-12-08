@@ -3,10 +3,13 @@ import SwiftUI
 
 /// Settings view for reordering enabled translation providers via drag-and-drop.
 struct ProviderOrderSettingsView: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let registry: TranslationProviderRegistry
 
     @Default(.enabledProviders) private var enabledProviders
     @Default(.providerOrder) private var providerOrder
+    @Default(.onDemandProviderIDs) private var onDemandProviderIDs
 
     /// Enabled providers sorted by the user's preferred order.
     /// Uses `@Default` wrappers so SwiftUI re-renders on changes.
@@ -15,26 +18,28 @@ struct ProviderOrderSettingsView: View {
         return TranslationProviderRegistry.sorted(enabled, by: providerOrder)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Provider Display Order")
-                .font(.headline)
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 4)
+    private var borderColor: Color {
+        colorSchemeContrast == .increased ? Color(nsColor: .tertiaryLabelColor) : Color(nsColor: .separatorColor)
+    }
 
-            Text("Drag to reorder. This controls the display order of translation results.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Provider Display Order")
+                    .font(.headline)
+
+                Text("Drag to reorder. This controls the display order of translation results.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
 
             if orderedProviders.isEmpty {
                 ContentUnavailableView(
                     "No Providers Enabled",
                     systemImage: "globe",
-                    description: Text("Enable at least one provider in the Services tab to configure display order.")
+                    description: Text("Enable at least one provider in the sidebar to configure display order.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(orderedProviders, id: \.id) { provider in
@@ -42,6 +47,7 @@ struct ProviderOrderSettingsView: View {
                             Image(systemName: "line.3.horizontal")
                                 .foregroundStyle(.tertiary)
                                 .font(.callout)
+                                .accessibilityHidden(true)
 
                             ProviderIconView(provider: provider, size: 18)
 
@@ -49,6 +55,15 @@ struct ProviderOrderSettingsView: View {
                                 .font(.body)
 
                             Spacer()
+
+                            if onDemandProviderIDs.contains(provider.id) {
+                                Text("On-demand")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(.quaternary, in: Capsule())
+                            }
                         }
                         .padding(.vertical, 2)
                     }
@@ -57,9 +72,15 @@ struct ProviderOrderSettingsView: View {
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
-                .scrollContentBackground(.hidden)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                )
             }
         }
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

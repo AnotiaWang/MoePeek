@@ -1,33 +1,57 @@
 import Defaults
 import SwiftUI
 
-/// Settings view for translation providers — left-right split layout.
+/// Settings view for translation providers — left-right split layout with integrated Display Order.
 struct ServiceSettingsView: View {
+    private enum SidebarSelection: Hashable {
+        case order
+        case provider(String)
+    }
+
     let registry: TranslationProviderRegistry
+    var openDisplayOrderOnAppear: Bool = false
 
     @Default(.enabledProviders) private var enabledProviders
     @Default(.onDemandProviderIDs) private var onDemandProviderIDs
-    @State private var selectedProviderID: String?
+    @State private var selection: SidebarSelection?
     @State private var showingAddSheet = false
     @State private var providerToDelete: (any TranslationProvider)?
 
+    private var selectedProviderID: String? {
+        if case let .provider(id) = selection { return id }
+        return nil
+    }
+
+    private var selectedProviderIDBinding: Binding<String?> {
+        Binding(
+            get: { selectedProviderID },
+            set: { newID in
+                if let newID {
+                    selection = .provider(newID)
+                }
+            }
+        )
+    }
+
     var body: some View {
         HSplitView {
-            // Left: Provider list
             providerList
-                .frame(minWidth: 180, idealWidth: 200, maxWidth: 220)
+                .frame(minWidth: 205, idealWidth: 220, maxWidth: 250)
 
-            // Right: Selected provider settings
             providerDetail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
-            if selectedProviderID == nil {
-                selectedProviderID = registry.providers.first?.id
+            if selection == nil {
+                if openDisplayOrderOnAppear {
+                    selection = .order
+                } else if let firstID = registry.providers.first?.id {
+                    selection = .provider(firstID)
+                }
             }
         }
         .sheet(isPresented: $showingAddSheet) {
-            AddCustomProviderSheet(registry: registry, selectedProviderID: $selectedProviderID)
+            AddCustomProviderSheet(registry: registry, selectedProviderID: selectedProviderIDBinding)
         }
         .alert(
             "Delete Provider",
@@ -49,73 +73,99 @@ struct ServiceSettingsView: View {
 
     @ViewBuilder
     private var providerList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Providers")
-                .font(.headline)
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+        List(selection: $selection) {
+            Section {
+                Label("Display Order", systemImage: "list.number")
+                    .font(.callout)
+                    .tag(SidebarSelection.order)
+            }
 
-            List(selection: $selectedProviderID) {
-                ForEach(registry.groupedProviders, id: \.category) { group in
-                    Section(group.category.displayName) {
-                        ForEach(group.providers, id: \.id) { provider in
-                            providerRow(provider)
-                        }
+            ForEach(registry.groupedProviders, id: \.category) { group in
+                Section(group.category.displayName) {
+                    ForEach(group.providers, id: \.id) { provider in
+                        providerRow(provider)
                     }
                 }
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-
-            Divider()
-
-            HStack {
-                Button {
-                    showingAddSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Add Custom Provider"))
-
-                Button {
-                    if let id = selectedProviderID,
-                       let provider = registry.provider(withID: id),
-                       provider.isDeletable
-                    {
-                        providerToDelete = provider
+        }
+        .listStyle(.sidebar)
+        .onDeleteCommand {
+            requestDeleteSelectedProvider()
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 0) {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label("Add Custom Provider", systemImage: "plus")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "minus")
+                    .help(String(localized: "Add Custom Provider"))
+
+                    Divider()
+                        .frame(height: 14)
+
+                    Button {
+                        requestDeleteSelectedProvider()
+                    } label: {
+                        Label("Delete Provider", systemImage: "minus")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(!isSelectedProviderDeletable)
+                    .help(String(localized: "Delete Provider"))
+
+                    Spacer()
                 }
                 .buttonStyle(.borderless)
-                .disabled(!isSelectedProviderDeletable)
-                .help(String(localized: "Delete Provider"))
-
-                Spacer()
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(.bar)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
         }
     }
 
     @ViewBuilder
     private func providerRow(_ provider: any TranslationProvider) -> some View {
-        HStack(spacing: 8) {
-            Toggle("", isOn: providerEnabledBinding(for: provider.id))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .labelsHidden()
+        let isEnabled = enabledProviders.contains(provider.id)
+        let needsConfiguration = isEnabled && !provider.isConfigured
+        let showsConfiguredDot = provider.isConfigured
+            && (provider.category == .llm || provider.category == .traditional || provider.category == .custom)
 
+        HStack(spacing: 6) {
             ProviderIconView(provider: provider, size: 16)
 
             Text(provider.displayName)
                 .font(.callout)
+                .lineLimit(1)
 
-            Spacer()
+            if needsConfiguration {
+                Circle()
+                    .fill(.orange)
+                    .frame(width: 6, height: 6)
+                    .help(String(localized: "Configuration required"))
+                    .accessibilityLabel(Text("Configuration required"))
+            } else if showsConfiguredDot {
+                Circle()
+                    .fill(.green.opacity(0.85))
+                    .frame(width: 6, height: 6)
+                    .help(String(localized: "Configured"))
+                    .accessibilityLabel(Text("Configured"))
+            }
+
+            Spacer(minLength: 4)
+
+            Toggle("Enable \(provider.displayName)", isOn: providerEnabledBinding(for: provider.id))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
         }
-        .tag(provider.id)
+        .tag(SidebarSelection.provider(provider.id))
         .contentShape(Rectangle())
         .contextMenu {
             if provider.isDeletable {
@@ -130,41 +180,76 @@ struct ServiceSettingsView: View {
 
     @ViewBuilder
     private var providerDetail: some View {
-        if let id = selectedProviderID,
-           let provider = registry.provider(withID: id)
-        {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Translate automatically")
-                            .font(.headline)
-                        Text("Starts this provider automatically for every new request. Turn it off to translate only from the result card.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        switch selection {
+        case .order:
+            ProviderOrderSettingsView(registry: registry)
+        case let .provider(id):
+            if let provider = registry.provider(withID: id) {
+                let isEnabled = enabledProviders.contains(id)
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            ProviderIconView(provider: provider, size: 20)
+                            Text(provider.displayName)
+                                .font(.headline)
+                            if !isEnabled {
+                                Text("Disabled")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(.quaternary, in: Capsule())
+                            } else if !provider.isConfigured {
+                                Text("Configuration required")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.14), in: Capsule())
+                            }
+                            Spacer()
+                        }
+
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Translate automatically")
+                                    .font(.subheadline.weight(.medium))
+                                Text(isEnabled
+                                    ? String(localized: "Starts this provider automatically for every new request. Turn it off to translate only from the result card.")
+                                    : String(localized: "Enable this provider in the sidebar to use it for translations."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Toggle("Translate automatically", isOn: providerAutoTranslateBinding(for: id))
+                                .labelsHidden()
+                                .disabled(!isEnabled)
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
 
-                    Spacer()
+                    Divider()
 
-                    Toggle("Translate automatically", isOn: providerAutoTranslateBinding(for: id))
-                        .labelsHidden()
-                }
-                .padding(16)
-
-                Divider()
-
-                ScrollView {
                     provider.makeSettingsView()
                         .id(id)
                 }
-                .scrollContentBackground(.hidden)
+            } else {
+                emptySelectionView
             }
-        } else {
-            ContentUnavailableView(
-                "Select a provider",
-                systemImage: "globe",
-                description: Text("Choose a provider from the list to configure it.")
-            )
+        case nil:
+            emptySelectionView
         }
+    }
+
+    private var emptySelectionView: some View {
+        ContentUnavailableView(
+            "Select a provider",
+            systemImage: "globe",
+            description: Text("Choose a provider from the list to configure it.")
+        )
     }
 
     // MARK: - Helpers
@@ -176,13 +261,21 @@ struct ServiceSettingsView: View {
         return provider.isDeletable
     }
 
+    private func requestDeleteSelectedProvider() {
+        if let id = selectedProviderID,
+           let provider = registry.provider(withID: id),
+           provider.isDeletable
+        {
+            providerToDelete = provider
+        }
+    }
+
     private func providerEnabledBinding(for id: String) -> Binding<Bool> {
         Binding(
             get: { enabledProviders.contains(id) },
             set: { isEnabled in
                 if isEnabled {
                     enabledProviders.insert(id)
-                    // Append to order list so newly enabled providers appear at the end
                     if !Defaults[.providerOrder].contains(id) {
                         Defaults[.providerOrder].append(id)
                     }
@@ -212,7 +305,11 @@ struct ServiceSettingsView: View {
         let deletedID = provider.id
         providerToDelete = nil
         if selectedProviderID == deletedID {
-            selectedProviderID = registry.providers.first { $0.id != deletedID }?.id
+            if let fallbackID = registry.providers.first(where: { $0.id != deletedID })?.id {
+                selection = .provider(fallbackID)
+            } else {
+                selection = .order
+            }
         }
         registry.removeCustomProvider(id: deletedID)
     }

@@ -97,38 +97,50 @@ private struct DeepLResponse: Decodable {
 private struct DeepLSettingsView: View {
     let provider: DeepLProvider
 
-    private var apiKey: Binding<String> { Defaults.binding(provider.apiKeyKey) }
+    @Default private var apiKey: String
+
+    init(provider: DeepLProvider) {
+        self.provider = provider
+        self._apiKey = Default(provider.apiKeyKey)
+    }
 
     private var planLabel: String {
-        let key = apiKey.wrappedValue
-        if key.isEmpty { return "" }
-        return key.hasSuffix(":fx") ? "Free" : "Pro"
+        if apiKey.isEmpty { return "" }
+        return apiKey.hasSuffix(":fx") ? "Free" : "Pro"
     }
 
     var body: some View {
         Form {
             Section("API Configuration") {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("API Key")
-                            .font(.subheadline.bold())
-                        SecureField("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx", text: apiKey)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                SecureField("API Key", text: $apiKey, prompt: Text(verbatim: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx"))
+                    .autocorrectionDisabled()
 
-                    if !planLabel.isEmpty {
-                        Label("Plan: \(planLabel)", systemImage: "checkmark.seal.fill")
-                            .font(.callout)
-                            .foregroundStyle(apiKey.wrappedValue.hasSuffix(":fx") ? .blue : .purple)
+                if !planLabel.isEmpty {
+                    LabeledContent("Plan") {
+                        Label(planLabel, systemImage: "checkmark.seal.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(apiKey.hasSuffix(":fx") ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.quaternary, in: Capsule())
                     }
+                }
+
+                ProviderConnectionTestRow(
+                    isDisabled: apiKey.isEmpty,
+                    resetKey: apiKey
+                ) {
+                    try await probeTranslationProvider(provider)
                 }
             }
 
-            Section {
-                Link(destination: URL(string: "https://www.deepl.com/pro-api")!) {
-                    Label("Get a free API key at deepl.com", systemImage: "arrow.up.right.square")
+            if let url = URL(string: "https://www.deepl.com/pro-api") {
+                Section {
+                    Link(destination: url) {
+                        Label("Get a free API key at deepl.com", systemImage: "arrow.up.right.square")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
             }
         }
         .formStyle(.grouped)

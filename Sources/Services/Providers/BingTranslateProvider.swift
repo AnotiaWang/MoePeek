@@ -226,13 +226,14 @@ private enum BingTokenError: LocalizedError {
 private struct BingTranslateSettingsView: View {
     var body: some View {
         Form {
-            Section("Status") {
+            Section {
                 Label("Free, no API key needed.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .font(.callout)
+            } header: {
+                Text("Status")
+            } footer: {
                 Text("Uses Bing Translator, may be rate-limited.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

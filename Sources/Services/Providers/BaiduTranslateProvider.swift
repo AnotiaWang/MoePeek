@@ -119,34 +119,39 @@ private struct BaiduResponse: Decodable {
 private struct BaiduSettingsView: View {
     let provider: BaiduTranslateProvider
 
-    private var appId: Binding<String> { Defaults.binding(provider.appIdKey) }
-    private var secretKey: Binding<String> { Defaults.binding(provider.secretKeyKey) }
+    @Default private var appId: String
+    @Default private var secretKey: String
+
+    init(provider: BaiduTranslateProvider) {
+        self.provider = provider
+        self._appId = Default(provider.appIdKey)
+        self._secretKey = Default(provider.secretKeyKey)
+    }
 
     var body: some View {
         Form {
             Section("API Configuration") {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("App ID")
-                            .font(.subheadline.bold())
-                        TextField("Enter Baidu App ID", text: appId)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                TextField("App ID", text: $appId, prompt: Text("Enter Baidu App ID"))
+                    .autocorrectionDisabled()
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Secret Key")
-                            .font(.subheadline.bold())
-                        SecureField("Enter Baidu Secret Key", text: secretKey)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                SecureField("Secret Key", text: $secretKey, prompt: Text("Enter Baidu Secret Key"))
+                    .autocorrectionDisabled()
+
+                ProviderConnectionTestRow(
+                    isDisabled: appId.isEmpty || secretKey.isEmpty,
+                    resetKey: "\(appId)|\(secretKey)"
+                ) {
+                    try await probeTranslationProvider(provider)
                 }
             }
 
-            Section {
-                Link(destination: URL(string: "https://api.fanyi.baidu.com")!) {
-                    Label("Get credentials at api.fanyi.baidu.com", systemImage: "arrow.up.right.square")
+            if let url = URL(string: "https://api.fanyi.baidu.com") {
+                Section {
+                    Link(destination: url) {
+                        Label("Get credentials at api.fanyi.baidu.com", systemImage: "arrow.up.right.square")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
             }
         }
         .formStyle(.grouped)

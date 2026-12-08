@@ -29,7 +29,7 @@ struct LocalShortcutRecorder: View {
     @State private var lastAcceptedShortcut = SwapLanguagesShortcut.current
 
     var body: some View {
-        KeyboardShortcuts.Recorder("Swap Languages:", name: .swapLanguages) { shortcut in
+        KeyboardShortcuts.Recorder("Swap Languages", name: .swapLanguages) { shortcut in
             if let shortcut, SwapLanguagesShortcut.isReserved(shortcut) {
                 NSSound.beep()
                 KeyboardShortcuts.setShortcut(lastAcceptedShortcut, for: .swapLanguages)
@@ -38,6 +38,15 @@ struct LocalShortcutRecorder: View {
             }
 
             SwapLanguagesShortcut.recorderDidChange()
+        }
+        .shortcutValidation { shortcut in
+            if KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut) {
+                return .disallow(reason: String(localized: "This shortcut is already assigned to another MoePeek action. Clear that binding first."))
+            }
+            if SwapLanguagesShortcut.isReserved(shortcut) {
+                return .disallow(reason: String(localized: "This shortcut is reserved for system or text editing actions in the popup."))
+            }
+            return .allow
         }
     }
 }

@@ -103,26 +103,34 @@ private struct CaiyunResponse: Decodable {
 private struct CaiyunSettingsView: View {
     let provider: CaiyunProvider
 
-    private var token: Binding<String> { Defaults.binding(provider.tokenKey) }
+    @Default private var token: String
+
+    init(provider: CaiyunProvider) {
+        self.provider = provider
+        self._token = Default(provider.tokenKey)
+    }
 
     var body: some View {
         Form {
             Section("API Configuration") {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Token")
-                            .font(.subheadline.bold())
-                        SecureField("Enter Caiyun Token", text: token)
-                            .textFieldStyle(.roundedBorder)
-                    }
+                SecureField("Token", text: $token, prompt: Text("Enter Caiyun Token"))
+                    .autocorrectionDisabled()
+
+                ProviderConnectionTestRow(
+                    isDisabled: token.isEmpty,
+                    resetKey: token
+                ) {
+                    try await probeTranslationProvider(provider)
                 }
             }
 
-            Section {
-                Link(destination: URL(string: "https://platform.caiyunapp.com")!) {
-                    Label("Get a token at platform.caiyunapp.com", systemImage: "arrow.up.right.square")
+            if let url = URL(string: "https://platform.caiyunapp.com") {
+                Section {
+                    Link(destination: url) {
+                        Label("Get a token at platform.caiyunapp.com", systemImage: "arrow.up.right.square")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
             }
         }
         .formStyle(.grouped)

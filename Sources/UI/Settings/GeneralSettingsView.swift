@@ -6,6 +6,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct GeneralSettingsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     @Default(.isAutoDetectEnabled) private var isAutoDetectEnabled
     @Default(.smartTranslationUsesClipboardFallback) private var smartTranslationUsesClipboardFallback
     @Default(.textDetectionMode) private var textDetectionMode
@@ -30,6 +33,9 @@ struct GeneralSettingsView: View {
 
     @State private var iconImportError: String?
     @State private var showingIconResetConfirm = false
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var showRestartAlert = false
+    @State private var availableFonts = NSFontManager.shared.availableFontFamilies
 
     private var textDetectionModeDescription: String {
         switch textDetectionMode {
@@ -42,29 +48,36 @@ struct GeneralSettingsView: View {
         }
     }
 
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var showRestartAlert = false
-    @State private var availableFonts = NSFontManager.shared.availableFontFamilies
+    private var controlBorderColor: Color {
+        colorSchemeContrast == .increased ? Color(nsColor: .tertiaryLabelColor) : Color(nsColor: .separatorColor)
+    }
 
     var body: some View {
         Form {
-            Section("Keyboard Shortcuts") {
-                GlobalShortcutRecorder("Smart Translation:", name: .smartTranslation)
+            Section {
+                GlobalShortcutRecorder("Smart Translation", name: .smartTranslation)
                 Toggle("Use clipboard as a Smart Translation fallback", isOn: $smartTranslationUsesClipboardFallback)
+                GlobalShortcutRecorder("Selection Translation", name: .translateSelection)
+                GlobalShortcutRecorder("Screenshot OCR", name: .ocrScreenshot)
+                GlobalShortcutRecorder("Silent OCR", name: .silentOCR)
+                GlobalShortcutRecorder("Manual Translation", name: .inputTranslation)
+                GlobalShortcutRecorder("Clipboard Translation", name: .clipboardTranslation)
+            } header: {
+                Text("Global Shortcuts")
+            } footer: {
                 Text("Smart Translation uses selected content first. If nothing is selected, it opens manual input unless clipboard fallback is turned on and the clipboard contains translatable content.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                GlobalShortcutRecorder("Selection Translation:", name: .translateSelection)
-                GlobalShortcutRecorder("Screenshot OCR:", name: .ocrScreenshot)
-                GlobalShortcutRecorder("Silent OCR:", name: .silentOCR)
-                GlobalShortcutRecorder("Manual Translation:", name: .inputTranslation)
-                GlobalShortcutRecorder("Clipboard Translation:", name: .clipboardTranslation)
+            }
 
+            Section {
                 LocalShortcutRecorder()
+            } header: {
+                Text("Popup Shortcuts")
+            } footer: {
+                Text("Active only while the translation popup is focused.")
             }
 
             Section("General") {
-                Picker("App Language:", selection: $appLanguage) {
+                Picker("App Language", selection: $appLanguage) {
                     ForEach(AppLanguage.allCases, id: \.self) { language in
                         Text(language.displayName).tag(language)
                     }
@@ -79,7 +92,7 @@ struct GeneralSettingsView: View {
                     showRestartAlert = true
                 }
 
-                Toggle("Launch at Login", isOn: $launchAtLogin)
+                Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, newValue in
                         do {
                             if newValue {
@@ -88,7 +101,7 @@ struct GeneralSettingsView: View {
                                 try SMAppService.mainApp.unregister()
                             }
                         } catch {
-                            launchAtLogin = !newValue // Revert on failure
+                            launchAtLogin = !newValue
                         }
                     }
 
@@ -101,15 +114,15 @@ struct GeneralSettingsView: View {
                     }
             }
 
-            Section("Menu Bar Icon") {
-                Picker("Style:", selection: $menuBarIconStyle) {
+            Section {
+                Picker("Style", selection: $menuBarIconStyle) {
                     Text("Filled").tag(MenuBarIconStyle.filled)
                     Text("Custom").tag(MenuBarIconStyle.custom)
                 }
                 .pickerStyle(.segmented)
 
                 if menuBarIconStyle == .custom {
-                    Picker("Source:", selection: $menuBarCustomIconSource) {
+                    Picker("Source", selection: $menuBarCustomIconSource) {
                         Text("SF Symbol").tag(MenuBarCustomIconSource.symbol)
                         Text("Upload").tag(MenuBarCustomIconSource.image)
                     }
@@ -122,6 +135,10 @@ struct GeneralSettingsView: View {
                         menuBarCustomIconControls
                     }
                 }
+            } header: {
+                Text("Menu Bar Icon")
+            } footer: {
+                menuBarIconFooter
             }
 
             Section("Translation") {
@@ -130,35 +147,35 @@ struct GeneralSettingsView: View {
                 Toggle("Show floating icon on text selection", isOn: $isAutoDetectEnabled)
 
                 if isAutoDetectEnabled {
-                    Picker("Floating Icon Activation:", selection: $triggerActivationMode) {
+                    Picker("Floating Icon Activation", selection: $triggerActivationMode) {
                         Text("Hover").tag(TriggerActivationMode.hover)
                         Text("Click").tag(TriggerActivationMode.click)
                     }
 
-                    Picker("Text Detection Mode:", selection: $textDetectionMode) {
+                    Picker(selection: $textDetectionMode) {
                         Text("Conservative").tag(TextDetectionMode.conservative)
                         Text("Standard").tag(TextDetectionMode.standard)
                         Text("Full").tag(TextDetectionMode.full)
+                    } label: {
+                        Text("Text Detection Mode")
+                        Text(textDetectionModeDescription)
                     }
-
-                    Text(textDetectionModeDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
 
-                Toggle("Capture rich text and images", isOn: $captureRichText)
-                Text("Copies the selection with ⌘C to keep formatting and images from apps like Word. LLM providers translate it as Markdown; other providers receive plain text.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Toggle(isOn: $captureRichText) {
+                    Text("Capture rich text and images")
+                    Text("Copies the selection with ⌘C to keep formatting and images from apps like Word. LLM providers translate it as Markdown; other providers receive plain text.")
+                }
+
                 if captureRichText, textDetectionMode != .full {
-                    Text("Selection capture needs the Full text detection mode. Clipboard translation is not affected.")
+                    Label("Selection capture needs the Full text detection mode. Clipboard translation is not affected.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
             }
 
-            Section("Language Detection") {
-                Picker("Source Language:", selection: $sourceLanguage) {
+            Section {
+                Picker("Source Language", selection: $sourceLanguage) {
                     Text("Auto Detect").tag("auto")
                     ForEach(SupportedLanguages.all, id: \.code) { code, name in
                         Text(name).tag(code)
@@ -166,12 +183,22 @@ struct GeneralSettingsView: View {
                 }
 
                 if sourceLanguage == "auto" {
-                    LabeledContent("Detection Sensitivity: \(confidenceThreshold, specifier: "%.1f")") {
-                        Slider(value: $confidenceThreshold, in: 0.1...0.8, step: 0.1)
+                    LabeledContent("Detection Sensitivity") {
+                        HStack(spacing: 8) {
+                            Slider(value: $confidenceThreshold, in: 0.1...0.8, step: 0.1)
+                                .labelsHidden()
+                            Text(String(format: "%.1f", confidenceThreshold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
                     }
+                }
+            } header: {
+                Text("Language Detection")
+            } footer: {
+                if sourceLanguage == "auto" {
                     Text("Lower = more aggressive detection (may be inaccurate); Higher = more conservative (may return unknown)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -181,48 +208,69 @@ struct GeneralSettingsView: View {
                     Text("Status Only").tag(ReasoningDisplay.status)
                     Text("Live Preview").tag(ReasoningDisplay.livePreview)
                 }
-                Toggle("Remember Last Popup Position", isOn: $popupRememberPosition)
 
-                LabeledContent("Default Width: \(popupDefaultWidth)") {
-                    Slider(
-                        value: Binding(
-                            get: { Double(popupDefaultWidth) },
-                            set: { popupDefaultWidth = Int($0) }
-                        ),
-                        in: 280...800,
-                        step: 10
-                    )
+                Toggle("Remember last popup position", isOn: $popupRememberPosition)
+
+                LabeledContent("Default Width") {
+                    HStack(spacing: 8) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(popupDefaultWidth) },
+                                set: { popupDefaultWidth = Int($0) }
+                            ),
+                            in: 280...800,
+                            step: 10
+                        )
+                        .labelsHidden()
+                        Text(verbatim: "\(popupDefaultWidth) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
                 }
 
-                LabeledContent("Default Height: \(popupDefaultHeight)") {
-                    Slider(
-                        value: Binding(
-                            get: { Double(popupDefaultHeight) },
-                            set: { popupDefaultHeight = Int($0) }
-                        ),
-                        in: 200...800,
-                        step: 10
-                    )
+                LabeledContent("Default Height") {
+                    HStack(spacing: 8) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(popupDefaultHeight) },
+                                set: { popupDefaultHeight = Int($0) }
+                            ),
+                            in: 200...800,
+                            step: 10
+                        )
+                        .labelsHidden()
+                        Text(verbatim: "\(popupDefaultHeight) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
                 }
 
-                LabeledContent("Font Size: \(popupFontSize)") {
-                    Slider(
-                        value: Binding(
-                            get: { Double(popupFontSize) },
-                            set: { popupFontSize = Int($0) }
-                        ),
-                        in: 12...24,
-                        step: 1
-                    )
+                LabeledContent("Font Size") {
+                    HStack(spacing: 8) {
+                        Slider(
+                            value: Binding(
+                                get: { Double(popupFontSize) },
+                                set: { popupFontSize = Int($0) }
+                            ),
+                            in: 12...24,
+                            step: 1
+                        )
+                        .labelsHidden()
+                        Text(verbatim: "\(popupFontSize) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
                 }
 
-                Picker("Font:", selection: $popupFontName) {
+                Picker("Font", selection: $popupFontName) {
                     Text("System Default")
                         .tag("")
                     Divider()
                     ForEach(availableFonts, id: \.self) { family in
                         Text(family)
-                            .font(.custom(family, size: 13))
                             .tag(family)
                     }
                 }
@@ -231,7 +279,6 @@ struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
         .alert("App Language", isPresented: $showRestartAlert) {
             Button("Restart Now") { AppRelaunch.relaunch() }
             Button("Later", role: .cancel) { }
@@ -261,36 +308,63 @@ struct GeneralSettingsView: View {
         }
     }
 
+    // MARK: - Menu Bar Icon Controls
+
+    @ViewBuilder
+    private var menuBarIconFooter: some View {
+        if menuBarIconStyle == .custom {
+            switch menuBarCustomIconSource {
+            case .symbol:
+                Text("Tip: open the SF Symbols app from Apple to browse all available names, then paste one above. Names are case-sensitive.")
+            case .image:
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Requirements: PNG, JPG, SVG, PDF, TIFF, or ICNS, up to 2 MB. Recommended 36×36 px (18 pt @2x) with transparent background. For template mode, ship a monochrome image — black on transparent, alpha controls visibility.")
+                    Text("Need inspiration? Browse free icons on [Iconify](https://icon-sets.iconify.design/?query=translate) — download an SVG or PNG and upload it here.")
+                        .tint(.accentColor)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private var menuBarSymbolControls: some View {
         let isValid = isValidSymbol(menuBarCustomSymbolName)
         let previewName = isValid ? menuBarCustomSymbolName : MenuBarIconCatalog.defaultSymbol
 
-        // Preview + free-form name input in a single row so the user sees them together.
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.secondary.opacity(0.12))
-                Image(systemName: previewName)
-                    .font(.system(size: 16))
-            }
-            .frame(width: 32, height: 32)
+        LabeledContent("Symbol") {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                    Image(systemName: previewName)
+                        .font(.system(size: 16))
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(controlBorderColor, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                )
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
 
-            TextField(
-                text: $menuBarCustomSymbolName,
-                prompt: Text(verbatim: MenuBarIconCatalog.defaultSymbol)
-            ) {
-                EmptyView()
-            }
-            .textFieldStyle(.roundedBorder)
-            .autocorrectionDisabled()
-            .frame(maxWidth: .infinity)
+                TextField(
+                    "",
+                    text: $menuBarCustomSymbolName,
+                    prompt: Text(verbatim: MenuBarIconCatalog.defaultSymbol)
+                )
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .frame(maxWidth: .infinity)
 
-            Image(systemName: isValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(isValid ? .green : .orange)
-                .help(isValid
-                    ? String(localized: "Symbol exists on this system.")
-                    : String(localized: "Symbol not found. Falling back to default."))
+                Image(systemName: isValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(isValid ? .green : .orange)
+                    .help(isValid
+                        ? String(localized: "Symbol exists on this system.")
+                        : String(localized: "Symbol not found. Falling back to default."))
+                    .accessibilityLabel(isValid
+                        ? Text("Symbol exists on this system.")
+                        : Text("Symbol not found. Falling back to default."))
+            }
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -302,6 +376,7 @@ struct GeneralSettingsView: View {
                 spacing: 8
             ) {
                 ForEach(MenuBarIconCatalog.presets, id: \.self) { name in
+                    let isSelected = menuBarCustomSymbolName == name
                     Button {
                         menuBarCustomSymbolName = name
                     } label: {
@@ -310,31 +385,27 @@ struct GeneralSettingsView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 32)
                             .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(menuBarCustomSymbolName == name
-                                        ? Color.accentColor.opacity(0.25)
-                                        : Color.secondary.opacity(0.10))
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected
+                                        ? Color.accentColor.opacity(0.18)
+                                        : Color(nsColor: .controlBackgroundColor))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .strokeBorder(
-                                        menuBarCustomSymbolName == name
-                                            ? Color.accentColor
-                                            : Color.clear,
-                                        lineWidth: 1.5
+                                        isSelected ? Color.accentColor : controlBorderColor,
+                                        lineWidth: isSelected ? 1.5 : (colorSchemeContrast == .increased ? 1 : 0.5)
                                     )
                             )
                     }
                     .buttonStyle(.plain)
                     .help(name)
                     .accessibilityLabel(Text(verbatim: name))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: menuBarCustomSymbolName)
         }
-
-        Text("Tip: open the SF Symbols app from Apple to browse all available names, then paste one above. Names are case-sensitive.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
     }
 
     private func isValidSymbol(_ name: String) -> Bool {
@@ -347,26 +418,33 @@ struct GeneralSettingsView: View {
         let customIcon = MenuBarIconStore.loadCustomIcon(isTemplate: menuBarCustomIconIsTemplate)
         let hasCustomIcon = customIcon != nil
 
-        LabeledContent("Image:") {
+        LabeledContent("Image") {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.secondary.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
                     if let customIcon {
                         Image(nsImage: customIcon)
                             .resizable()
+                            .interpolation(.high)
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 22, height: 22)
+                            .id(menuBarCustomIconRevision)
                     } else {
                         Image(systemName: "photo")
                             .foregroundStyle(.secondary)
                     }
                 }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(controlBorderColor, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                )
                 .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
 
                 Button("Choose Image…") { chooseCustomIcon() }
                 if hasCustomIcon {
-                    Button("Reset", role: .destructive) {
+                    Button("Reset…", role: .destructive) {
                         showingIconResetConfirm = true
                     }
                 }
@@ -374,20 +452,10 @@ struct GeneralSettingsView: View {
             }
         }
 
-        Toggle("Render as template (monochrome)", isOn: $menuBarCustomIconIsTemplate)
-
-        Text("Template mode masks the image to the menu bar tint — recommended for monochrome icons so they adapt to light and dark menu bars. Turn it off only for full-color logos.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-        Text("Requirements: PNG, JPG, SVG, PDF, TIFF, or ICNS, up to 2 MB. Recommended 36×36 px (18 pt @2x) with transparent background. For template mode, ship a monochrome image — black on transparent, alpha controls visibility.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-        Text("Need inspiration? Browse free icons on [Iconify](https://icon-sets.iconify.design/?query=translate) — download an SVG or PNG and upload it here.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .tint(.accentColor)
+        Toggle(isOn: $menuBarCustomIconIsTemplate) {
+            Text("Render as template (monochrome)")
+            Text("Template mode masks the image to the menu bar tint — recommended for monochrome icons so they adapt to light and dark menu bars. Turn it off only for full-color logos.")
+        }
     }
 
     private func chooseCustomIcon() {
@@ -399,11 +467,20 @@ struct GeneralSettingsView: View {
             .png, .jpeg, .svg, .pdf, .tiff, .icns, UTType.image,
         ]
         panel.prompt = String(localized: "Choose")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try MenuBarIconStore.importIcon(from: url)
-        } catch {
-            iconImportError = error.localizedDescription
+
+        let handleResult: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try MenuBarIconStore.importIcon(from: url)
+            } catch {
+                iconImportError = error.localizedDescription
+            }
+        }
+
+        if let hostWindow = NSApp.keyWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: handleResult)
+        } else {
+            handleResult(panel.runModal())
         }
     }
 }

@@ -15,7 +15,7 @@ struct TargetLanguageSettingsView: View {
     }
 
     var body: some View {
-        Picker("Translate to:", selection: targetLanguageSelection) {
+        Picker("Translate to", selection: targetLanguageSelection) {
             ForEach(
                 SupportedLanguages.targetPickerCodes(
                     favoriteTargetLanguages,
@@ -28,16 +28,25 @@ struct TargetLanguageSettingsView: View {
         }
 
         DisclosureGroup("Favorite Target Languages") {
-            VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(selectedCodes.enumerated()), id: \.element) { index, code in
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(.tertiary)
+                            .font(.caption)
+                            .accessibilityHidden(true)
+
                         Text(displayName(for: code))
+
                         Spacer()
 
                         Button {
                             move(code, by: -1)
                         } label: {
-                            Image(systemName: "chevron.up")
+                            Label("Move Up", systemImage: "chevron.up")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .disabled(index == selectedCodes.startIndex)
@@ -46,7 +55,10 @@ struct TargetLanguageSettingsView: View {
                         Button {
                             move(code, by: 1)
                         } label: {
-                            Image(systemName: "chevron.down")
+                            Label("Move Down", systemImage: "chevron.down")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .disabled(index == selectedCodes.index(before: selectedCodes.endIndex))
@@ -55,11 +67,34 @@ struct TargetLanguageSettingsView: View {
                         Button {
                             remove(code)
                         } label: {
-                            Image(systemName: "minus.circle")
+                            Label("Remove", systemImage: "minus.circle")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 22, minHeight: 22)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .disabled(selectedCodes.count == 1)
                         .help("Remove")
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                    .draggable(code) {
+                        Text(displayName(for: code))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let sourceCode = items.first,
+                              sourceCode != code,
+                              let fromIndex = selectedCodes.firstIndex(of: sourceCode),
+                              let toIndex = selectedCodes.firstIndex(of: code)
+                        else { return false }
+                        var updated = selectedCodes
+                        let moved = updated.remove(at: fromIndex)
+                        updated.insert(moved, at: toIndex)
+                        favoriteTargetLanguages = updated
+                        return true
                     }
                 }
 
@@ -75,12 +110,14 @@ struct TargetLanguageSettingsView: View {
 
                     Spacer()
                 }
+                .padding(.top, 4)
+
+                Text("Choose and drag or reorder the languages shown in target-language menus. Source detection still uses the full language catalog.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
             .padding(.top, 6)
-
-            Text("Choose and order the languages shown in target-language menus. Source detection still uses the full language catalog.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .onAppear(perform: reconcilePersistedValues)
     }

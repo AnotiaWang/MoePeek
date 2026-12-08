@@ -1,63 +1,116 @@
+import AppKit
 import Defaults
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct ExcludedAppsSettingsView: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     @Default(.excludedAppBundleIDs) private var excludedAppBundleIDs
 
     @State private var resolvedExcludedApps: [AppInfo] = []
     @State private var selectedBundleID: String?
 
-    var body: some View {
-        VStack(spacing: 12) {
-            Text("Apps in the blocklist will not trigger automatic text selection detection.")
-                .padding(.top)
+    private var borderColor: Color {
+        colorSchemeContrast == .increased ? Color(nsColor: .tertiaryLabelColor) : Color(nsColor: .separatorColor)
+    }
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(resolvedExcludedApps, id: \.bundleID) { app in
-                        HStack(spacing: 10) {
-                            Image(nsImage: app.icon)
-                                .resizable()
-                                .frame(width: 32, height: 32)
-                            Text(app.name)
-                            Spacer()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Apps in the blocklist will not trigger automatic text selection detection.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Group {
+                if resolvedExcludedApps.isEmpty {
+                    ContentUnavailableView(
+                        "No Excluded Apps",
+                        systemImage: "app.dashed",
+                        description: Text("Click + below to add applications where automatic text selection should be disabled.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(selection: $selectedBundleID) {
+                        ForEach(resolvedExcludedApps, id: \.bundleID) { app in
+                            HStack(spacing: 10) {
+                                if let icon = app.icon {
+                                    Image(nsImage: icon)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 22, height: 22)
+                                } else {
+                                    Image(systemName: "app.dashed")
+                                        .font(.title3)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                }
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(app.name)
+                                        .lineLimit(1)
+                                    if app.name != app.bundleID {
+                                        Text(app.bundleID)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            .tag(app.bundleID)
+                            .contextMenu {
+                                Button("Remove", role: .destructive) {
+                                    remove(app.bundleID)
+                                }
+                            }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(selectedBundleID == app.bundleID ? Color.accentColor.opacity(0.3) : Color.clear)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            selectedBundleID = app.bundleID
-                        }
+                    }
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                    .onDeleteCommand {
+                        removeSelected()
                     }
                 }
             }
-            .background(.background.secondary)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 0) {
+                        Button(action: addApp) {
+                            Label("Add Application", systemImage: "plus")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 28, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .help("Add Application")
 
-            HStack(spacing: 0) {
-                Button(action: addApp) {
-                    Image(systemName: "plus")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Divider()
+                            .frame(height: 14)
+
+                        Button(action: removeSelected) {
+                            Label("Remove Selected Application", systemImage: "minus")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 28, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .disabled(selectedBundleID == nil)
+                        .help("Remove Selected Application")
+
+                        Spacer()
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(.bar)
                 }
-                .frame(width: 32, height: 24)
-
-                Divider().frame(height: 16)
-
-                Button(action: removeSelected) {
-                    Image(systemName: "minus")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(width: 32, height: 24)
-                .disabled(selectedBundleID == nil)
-
-                Spacer()
             }
-            .buttonStyle(.borderless)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+            )
         }
-        .padding()
+        .padding(20)
         .onChange(of: excludedAppBundleIDs, initial: true) { _, newValue in
             resolvedExcludedApps = newValue.sorted().map { AppInfo.resolve($0) }
             if let id = selectedBundleID, !newValue.contains(id) {
@@ -73,20 +126,33 @@ struct ExcludedAppsSettingsView: View {
         panel.allowsMultipleSelection = true
         panel.prompt = String(localized: "Add")
 
-        guard panel.runModal() == .OK else { return }
-
-        for url in panel.urls {
-            if let bundle = Bundle(url: url),
-               let bundleID = bundle.bundleIdentifier {
-                excludedAppBundleIDs.insert(bundleID)
+        let handleResult: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK else { return }
+            for url in panel.urls {
+                if let bundle = Bundle(url: url),
+                   let bundleID = bundle.bundleIdentifier {
+                    excludedAppBundleIDs.insert(bundleID)
+                }
             }
+        }
+
+        if let hostWindow = NSApp.keyWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: handleResult)
+        } else {
+            handleResult(panel.runModal())
         }
     }
 
     private func removeSelected() {
         guard let bundleID = selectedBundleID else { return }
+        remove(bundleID)
+    }
+
+    private func remove(_ bundleID: String) {
         excludedAppBundleIDs.remove(bundleID)
-        selectedBundleID = nil
+        if selectedBundleID == bundleID {
+            selectedBundleID = nil
+        }
     }
 }
 
@@ -95,7 +161,7 @@ struct ExcludedAppsSettingsView: View {
 private struct AppInfo {
     let bundleID: String
     let name: String
-    let icon: NSImage
+    let icon: NSImage?
 
     static func resolve(_ bundleID: String) -> AppInfo {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
@@ -103,8 +169,6 @@ private struct AppInfo {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             return AppInfo(bundleID: bundleID, name: name, icon: icon)
         }
-        let fallbackIcon = NSImage(systemSymbolName: "app", accessibilityDescription: nil)
-            ?? NSImage(size: NSSize(width: 20, height: 20))
-        return AppInfo(bundleID: bundleID, name: bundleID, icon: fallbackIcon)
+        return AppInfo(bundleID: bundleID, name: bundleID, icon: nil)
     }
 }
