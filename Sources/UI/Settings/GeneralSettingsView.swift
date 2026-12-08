@@ -11,6 +11,7 @@ struct GeneralSettingsView: View {
 
     @Default(.isAutoDetectEnabled) private var isAutoDetectEnabled
     @Default(.smartTranslationUsesClipboardFallback) private var smartTranslationUsesClipboardFallback
+    @Default(.smartTranslationRestoresLastResult) private var smartTranslationRestoresLastResult
     @Default(.textDetectionMode) private var textDetectionMode
     @Default(.triggerActivationMode) private var triggerActivationMode
     @Default(.showInDock) private var showInDock
@@ -57,6 +58,7 @@ struct GeneralSettingsView: View {
             Section {
                 GlobalShortcutRecorder("Smart Translation", name: .smartTranslation)
                 Toggle("Use clipboard as a Smart Translation fallback", isOn: $smartTranslationUsesClipboardFallback)
+                Toggle("Show last translation when nothing is new", isOn: $smartTranslationRestoresLastResult)
                 GlobalShortcutRecorder("Selection Translation", name: .translateSelection)
                 GlobalShortcutRecorder("Screenshot OCR", name: .ocrScreenshot)
                 GlobalShortcutRecorder("Silent OCR", name: .silentOCR)
@@ -65,7 +67,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("Global Shortcuts")
             } footer: {
-                Text("Smart Translation uses selected content first. If nothing is selected, it opens manual input unless clipboard fallback is turned on and the clipboard contains translatable content.")
+                Text("Smart Translation uses selected content first. If nothing is selected, it checks the clipboard when fallback is enabled; otherwise it restores your last translation (if turned on) or opens manual input.")
             }
 
             Section {

@@ -115,6 +115,10 @@ struct PopupView: View {
         }
         .onChange(of: coordinator.sourceText) { _, newValue in
             editableText = newValue
+            if coordinator.isRestoredSession {
+                autoPlayedGeneration = coordinator.translationGeneration
+                return
+            }
             if Defaults[.ttsAutoPlaySource],
                !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let tts = ttsCoordinator
@@ -133,9 +137,11 @@ struct PopupView: View {
             expandedProviders = Set(coordinator.activeSlots.map(\.id))
             clampInputHeightToAllowedRange()
 
-            if Defaults[.ttsAutoPlaySource],
-               !coordinator.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let tts = ttsCoordinator
+            if coordinator.isRestoredSession {
+                autoPlayedGeneration = coordinator.translationGeneration
+            } else if Defaults[.ttsAutoPlaySource],
+                      !coordinator.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let tts = ttsCoordinator
             {
                 let lang = coordinator.detectedLanguage ?? Defaults[.sourceLanguage]
                 tts.speak(MarkdownSupport.speakableText(coordinator.sourceText), language: lang)
@@ -369,17 +375,11 @@ struct PopupView: View {
     }
 
     private func globalErrorAction(for message: String) -> GlobalErrorAction? {
-        let accessibilityMessages: Set<String> = [
-            String(localized: "Accessibility permission not granted. Open Settings to enable it."),
-            String(localized: "Accessibility permission not granted. Open System Settings… to enable it."),
-        ]
-        let screenRecordingMessages: Set<String> = [
-            String(localized: "Screen recording permission not granted. Open Settings to enable it."),
-            String(localized: "Screen recording permission not granted. Open System Settings… to enable it."),
-        ]
+        let accessibilityMsg = String(localized: "Accessibility permission not granted. Open System Settings… to enable it.")
+        let screenRecordingMsg = String(localized: "Screen recording permission not granted. Open System Settings… to enable it.")
         let noProvidersMsg = String(localized: "No providers enabled. Enable at least one in Settings.")
 
-        if accessibilityMessages.contains(message) {
+        if message == accessibilityMsg {
             return GlobalErrorAction(title: "Open System Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                     NSWorkspace.shared.open(url)
@@ -387,7 +387,7 @@ struct PopupView: View {
                 onDismiss?()
             }
         }
-        if screenRecordingMessages.contains(message) {
+        if message == screenRecordingMsg {
             return GlobalErrorAction(title: "Open System Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                     NSWorkspace.shared.open(url)
@@ -458,6 +458,10 @@ struct PopupView: View {
     }
 
     private func handleAutoPlay(states: [String: TranslationCoordinator.ProviderState]) {
+        if coordinator.isRestoredSession {
+            autoPlayedGeneration = coordinator.translationGeneration
+            return
+        }
         guard Defaults[.ttsAutoPlayTarget],
               let tts = ttsCoordinator,
               coordinator.translationGeneration != autoPlayedGeneration else { return }

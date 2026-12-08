@@ -141,7 +141,7 @@ struct PopupPanelLayoutTests {
         #expect(outcome.shouldPresent)
         coordinator.isPinned = true
         let controller = PopupPanelController(coordinator: coordinator)
-        defer { controller.dismiss() }
+        defer { controller.dismiss(animated: false) }
         let probe = ResizeProbe()
         let observer = NotificationCenter.default.addObserver(
             forName: NSWindow.didResizeNotification, object: nil, queue: .main
@@ -184,7 +184,7 @@ struct PopupPanelLayoutTests {
         coordinator.translate("Short source")
         coordinator.isPinned = true
         let controller = PopupPanelController(coordinator: coordinator)
-        defer { controller.dismiss() }
+        defer { controller.dismiss(animated: false) }
         controller.showAtCursor()
         try await Task.sleep(for: .milliseconds(100))
         let visiblePanel = NSApp.windows.compactMap { $0 as? PopupPanel }.first(where: \.isVisible)
@@ -211,7 +211,7 @@ struct PopupPanelLayoutTests {
         defer { preferences.restore() }
         let coordinator = makeCoordinator()
         let controller = PopupPanelController(coordinator: coordinator)
-        defer { controller.dismiss() }
+        defer { controller.dismiss(animated: false) }
         coordinator.translate(longText)
         coordinator.isPinned = true
         controller.showAtCursor()

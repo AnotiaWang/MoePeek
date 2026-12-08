@@ -8,6 +8,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
     var onDismiss: (() -> Void)?
 
     private var panel: PopupPanel?
+    private var closingPanelCleanups: [ObjectIdentifier: ClosingPanelCleanup] = [:]
     private var dismissMonitor: PopupDismissMonitor?
     private var copyShortcutDismissTask: Task<Void, Never>?
     nonisolated(unsafe) private var panelMoveObserver: NSObjectProtocol?
@@ -145,23 +146,33 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
             closingPanel.onSwapLanguagesShortcut = nil
             closingPanel.onOpenSettingsShortcut = nil
             closingPanel.onCloseShortcut = nil
+            closingPanel.ignoresMouseEvents = true
 
             let shouldFade = animated
                 && closingPanel.isVisible
                 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if shouldFade {
+                let panelID = ObjectIdentifier(closingPanel)
+                let fallbackDelayMs = Int(fadeOutDuration * 1000) + 60
+                let cleanup = ClosingPanelCleanup(
+                    panel: closingPanel,
+                    fallbackDelayMs: fallbackDelayMs
+                ) { [weak self] in
+                    self?.closingPanelCleanups.removeValue(forKey: panelID)
+                }
+                closingPanelCleanups[panelID] = cleanup
                 NSAnimationContext.runAnimationGroup({ context in
                     context.duration = fadeOutDuration
                     context.timingFunction = CAMediaTimingFunction(name: .easeIn)
                     closingPanel.animator().alphaValue = 0
                 }, completionHandler: {
                     MainActor.assumeIsolated {
-                        closingPanel.contentView = nil
-                        closingPanel.close()
+                        cleanup.finish()
                     }
                 })
             } else {
                 closingPanel.contentView = nil
+                closingPanel.orderOut(nil)
                 closingPanel.close()
             }
         }
@@ -210,11 +221,10 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
     // MARK: - Private
 
     private func openSettings() {
-        // Wave 2 will forward `targetScreen` into `settingsController?.showWindow(on: targetScreen)`.
-        _ = panel?.screen
+        let targetScreen = panel?.screen
         previouslyActiveApp = nil
         panel?.orderOut(nil)
-        settingsController?.showWindow()
+        settingsController?.showWindow(on: targetScreen)
         dismiss(restoreFocus: false, animated: false)
     }
 
@@ -271,6 +281,14 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
 
     @discardableResult
     private func setupPanel() -> CGSize {
+        if !closingPanelCleanups.isEmpty {
+            let pending = Array(closingPanelCleanups.values)
+            closingPanelCleanups.removeAll()
+            for cleanup in pending {
+                cleanup.finish()
+            }
+        }
+
         let initialSize = CGSize(
             width: CGFloat(Defaults[.popupDefaultWidth]),
             height: CGFloat(Defaults[.popupDefaultHeight])
@@ -458,5 +476,36 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
             self?.dismiss()
         }
         dismissMonitor?.start()
+    }
+}
+
+/// Ensures a fading-out panel is always ordered out and closed even if Core Animation
+/// completion callbacks are throttled or suppressed (e.g. headless test hosts or locked screens).
+@MainActor
+private final class ClosingPanelCleanup {
+    private var panel: PopupPanel?
+    private var fallbackTask: Task<Void, Never>?
+    private var onComplete: (() -> Void)?
+
+    init(panel: PopupPanel, fallbackDelayMs: Int, onComplete: @escaping () -> Void) {
+        self.panel = panel
+        self.onComplete = onComplete
+        self.fallbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(fallbackDelayMs))
+            self.finish()
+        }
+    }
+
+    func finish() {
+        guard let panel else { return }
+        self.panel = nil
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        let complete = onComplete
+        onComplete = nil
+        panel.contentView = nil
+        panel.orderOut(nil)
+        panel.close()
+        complete?()
     }
 }

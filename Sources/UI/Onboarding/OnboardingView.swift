@@ -612,9 +612,9 @@ private struct OnboardingLanguageDownloadView: View {
     private var isDownloadButtonDisabled: Bool {
         if isDownloading { return true }
         switch pairStatus {
-        case .checking, .installed, .unsupported:
+        case .checking, .installed, .unsupported, nil:
             return true
-        case .needsDownload, .unknown, nil:
+        case .needsDownload, .unknown:
             return false
         }
     }
@@ -676,16 +676,18 @@ private struct OnboardingLanguageDownloadView: View {
             }
         }
         .task(id: selectionId) {
+            isDownloading = false
+            downloadConfiguration = nil
             pairStatus = .checking
-            let availability = LanguageAvailability()
             let source = Locale.Language(identifier: selectedSource)
             let target = Locale.Language(identifier: selectedTarget)
-            let status = await availability.status(from: source, to: target)
-            pairStatus = switch status {
-            case .installed: .installed
-            case .supported: .needsDownload
-            case .unsupported: .unsupported
-            @unknown default: .unknown
+            do {
+                let status = try await AppleTranslationAvailability.shared.status(from: source, to: target)
+                pairStatus = mapStatus(status)
+            } catch is CancellationError {
+                return
+            } catch {
+                pairStatus = .unknown
             }
         }
         .translationTask(downloadConfiguration) { session in
@@ -697,12 +699,20 @@ private struct OnboardingLanguageDownloadView: View {
                 try await session.prepareTranslation()
                 pairStatus = .installed
             } catch {
-                let availability = LanguageAvailability()
                 let source = Locale.Language(identifier: selectedSource)
                 let target = Locale.Language(identifier: selectedTarget)
-                let status = await availability.status(from: source, to: target)
-                pairStatus = status == .installed ? .installed : .needsDownload
+                let status = try? await AppleTranslationAvailability.shared.status(from: source, to: target)
+                pairStatus = status.map(mapStatus) ?? .needsDownload
             }
+        }
+    }
+
+    private func mapStatus(_ status: LanguageAvailability.Status) -> PairStatus {
+        switch status {
+        case .installed: .installed
+        case .supported: .needsDownload
+        case .unsupported: .unsupported
+        @unknown default: .unknown
         }
     }
 }

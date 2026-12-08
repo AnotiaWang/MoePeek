@@ -237,9 +237,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
     // MARK: - NSWindowDelegate
 
-    nonisolated func windowWillClose(_ notification: Notification) {
+    nonisolated func windowWillClose(_: Notification) {
         MainActor.assumeIsolated {
-            let closingWindow = (notification.object as? NSWindow) ?? self.window
+            let closingWindow = self.window
             self.window?.toolbar?.delegate = nil
             self.window?.toolbar = nil
             self.window?.contentView = nil
