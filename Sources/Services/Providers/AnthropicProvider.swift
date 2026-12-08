@@ -104,15 +104,25 @@ struct AnthropicProvider: ReasoningTranslationProvider {
             "messages": [["role": "user", "content": text]],
         ]
         if let budget = effort.anthropicBudget {
+            let limit = outputTokenLimit(model: model)
+            body["max_tokens"] = min(max(maxTokens, 1), limit - budget) + budget
             if supportsAdaptiveThinking(model: model) {
                 body["thinking"] = ["type": "adaptive", "display": "summarized"]
                 body["output_config"] = ["effort": effort == .minimal ? ReasoningEffort.low.rawValue : effort.rawValue]
             } else {
                 body["thinking"] = ["type": "enabled", "budget_tokens": budget]
-                body["max_tokens"] = max(maxTokens, budget + 1024)
             }
         }
         return body
+    }
+
+    private static func outputTokenLimit(model: String) -> Int {
+        if supportsAdaptiveThinking(model: model) { return 128_000 }
+        let parts = model.lowercased().split(separator: "-")
+        if parts.starts(with: ["claude", "opus", "4"]), parts.count == 3 || parts[3] != "5" {
+            return 32_000
+        }
+        return 64_000
     }
 
     private static func supportsAdaptiveThinking(model: String) -> Bool {
@@ -169,12 +179,14 @@ struct AnthropicProvider: ReasoningTranslationProvider {
                 }
             case "message_stop":
                 return
+            case "message_delta":
+                try event.validateStopReason()
             case "error":
                 if let error = event.error {
                     throw TranslationError.apiError(statusCode: 0, message: error.message)
                 }
             default:
-                // message_start, content_block_start, content_block_stop, message_delta, ping — skip
+                // message_start, content_block_start, content_block_stop, ping — skip
                 continue
             }
         }
@@ -193,6 +205,18 @@ struct AnthropicSSEEvent: Decodable {
         let type: String?
         let text: String?
         let thinking: String?
+        let stopReason: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case type, text, thinking
+            case stopReason = "stop_reason"
+        }
+    }
+
+    func validateStopReason() throws {
+        if delta?.stopReason == "max_tokens" {
+            throw TranslationError.outputTokenLimitReached
+        }
     }
 
     var translationEvent: TranslationStreamEvent? {

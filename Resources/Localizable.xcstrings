@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Translation was cut short by the model’s output token limit." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "译文因达到模型的输出令牌上限而被截断。"
+          }
+        }
+      }
+    },
     "Reasoning Effort" : {
       "localizations" : {
         "zh-Hans" : {

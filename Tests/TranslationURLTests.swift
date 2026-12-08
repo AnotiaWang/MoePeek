@@ -6,13 +6,37 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct TranslationURLTests {
-    @Test func openAISSESeparatesReasoningFromContent() {
-        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning_content":"one","content":"translated"}}]}"#)
+    @Test func openAISSESeparatesReasoningFromContent() throws {
+        #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning_content":"one","content":"translated"}}]}"#)
             == [.reasoning("one"), .content("translated")])
-        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":"two"}}]}"#) == [.reasoning("two")])
-        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":{"unexpected":true},"content":"answer"}}]}"#)
+        #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":"two"}}]}"#) == [.reasoning("two")])
+        #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":{"unexpected":true},"content":"answer"}}]}"#)
             == [.content("answer")])
-        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"content":""}}]}"#).isEmpty)
+        #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"content":""}}]}"#).isEmpty)
+    }
+
+    @Test func reportsProviderOutputTokenLimits() throws {
+        let openAIError = #expect(throws: TranslationError.self) {
+            try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{},"finish_reason":"length"}]}"#)
+        }
+        guard case .outputTokenLimitReached? = openAIError else {
+            Issue.record("Expected the OpenAI output token limit error")
+            return
+        }
+        #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#).isEmpty)
+        let decoder = JSONDecoder()
+        let truncated = try decoder.decode(AnthropicSSEEvent.self, from: Data(
+            #"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#.utf8
+        ))
+        let anthropicError = #expect(throws: TranslationError.self) { try truncated.validateStopReason() }
+        guard case .outputTokenLimitReached? = anthropicError else {
+            Issue.record("Expected the Anthropic output token limit error")
+            return
+        }
+        let complete = try decoder.decode(AnthropicSSEEvent.self, from: Data(
+            #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#.utf8
+        ))
+        try complete.validateStopReason()
     }
 
     @Test func anthropicSSESeparatesThinkingFromText() throws {
@@ -41,8 +65,15 @@ struct TranslationURLTests {
             let thinking = anthropic["thinking"] as? [String: Any]
             #expect(thinking?["type"] as? String == "enabled")
             #expect(thinking?["budget_tokens"] as? Int == effort.anthropicBudget)
-            #expect((anthropic["max_tokens"] as? Int ?? 0) > (effort.anthropicBudget ?? 0))
+            #expect(anthropic["max_tokens"] as? Int == 4096 + (effort.anthropicBudget ?? 0))
             #expect(effort.timeout(default: 30) > 30)
+        }
+    }
+
+    @Test func clampsThinkingHeadroomToTheModelOutputLimit() {
+        for (model, limit) in [("claude-opus-4-1-20250805", 32_000), ("claude-sonnet-4-5", 64_000), ("claude-opus-4-7", 128_000)] {
+            let body = AnthropicProvider.requestBody(model: model, systemPrompt: "prompt", text: "text", maxTokens: Int.max, effort: .high)
+            #expect(body["max_tokens"] as? Int == limit)
         }
     }
 

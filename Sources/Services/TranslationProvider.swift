@@ -250,7 +250,7 @@ extension TranslationProvider {
 
             if payload == "[DONE]" { break }
 
-            for event in OpenAISSEChunk.events(in: payload) {
+            for event in try OpenAISSEChunk.events(in: payload) {
                 continuation.yield(event)
             }
         }
@@ -264,7 +264,13 @@ struct OpenAISSEChunk: Decodable, Sendable {
     let choices: [Choice]
 
     struct Choice: Decodable, Sendable {
-        let delta: Delta
+        let delta: Delta?
+        let finishReason: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case delta
+            case finishReason = "finish_reason"
+        }
     }
 
     struct Delta: Decodable, Sendable {
@@ -285,9 +291,11 @@ struct OpenAISSEChunk: Decodable, Sendable {
         }
     }
 
-    static func events(in payload: String) -> [TranslationStreamEvent] {
+    static func events(in payload: String) throws -> [TranslationStreamEvent] {
         let chunk = try? JSONDecoder().decode(Self.self, from: Data(payload.utf8))
-        guard let delta = chunk?.choices.first?.delta else { return [] }
+        guard let choice = chunk?.choices.first else { return [] }
+        if choice.finishReason == "length" { throw TranslationError.outputTokenLimitReached }
+        guard let delta = choice.delta else { return [] }
         var events: [TranslationStreamEvent] = []
         if let reasoning = delta.reasoning, !reasoning.isEmpty { events.append(.reasoning(reasoning)) }
         if let content = delta.content, !content.isEmpty { events.append(.content(content)) }
@@ -303,6 +311,7 @@ enum TranslationError: LocalizedError {
     case missingAPIKey
     case apiError(statusCode: Int, message: String)
     case emptyResult
+    case outputTokenLimitReached
     case languageNotInstalled(source: String?, target: String)
     case languageUnsupported(source: String?, target: String)
     case translationSessionFailed
@@ -314,6 +323,8 @@ enum TranslationError: LocalizedError {
         case .missingAPIKey: return String(localized: "API key not configured. Go to Settings to set it up.")
         case let .apiError(code, msg): return String(localized: "API error (\(code)): \(msg)")
         case .emptyResult: return String(localized: "Translation returned empty result")
+        case .outputTokenLimitReached:
+            return String(localized: "Translation was cut short by the model’s output token limit.")
         case let .languageNotInstalled(src, tgt):
             let source = src ?? String(localized: "auto")
             return String(localized: "Language pack not downloaded (\(source) → \(tgt)). Download it in Settings or try another provider.")
