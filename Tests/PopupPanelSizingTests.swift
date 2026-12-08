@@ -40,6 +40,42 @@ import Testing
         #expect(shrink == .resize)
     }
 
+    @Test func bottomEdgeClampDoesNotRestartTheSameHeightCycle() {
+        let initial = NSRect(x: 120, y: 20, width: 450, height: 350)
+        func fitting(_ frame: NSRect, contentHeight: CGFloat) -> NSRect {
+            PopupPanelSizing.frameToFit(
+                currentFrame: frame,
+                contentHeight: contentHeight,
+                viewportHeight: frame.height - 100,
+                measuredContainerHeight: frame.height,
+                baselineHeight: 350,
+                maximumHeight: 800,
+                visibleFrame: visibleFrame
+            )
+        }
+        let tall = fitting(initial, contentHeight: 300)
+        let short = fitting(tall, contentHeight: 250)
+        #expect(tall.minY == visibleFrame.minY + 8)
+        #expect(short.height == initial.height)
+        #expect(short.minY > initial.minY)
+
+        var stability = PopupResizeStability()
+        let now = ContinuousClock.now
+        let deadline = now + .milliseconds(300)
+        let growth = stability.decision(from: initial, to: tall, generation: 1, now: now)
+        #expect(growth == .resize)
+        let shrink = stability.decision(from: tall, to: short, generation: 1, now: now + .milliseconds(16))
+        #expect(shrink == .retry(at: deadline))
+        let retriedShrink = stability.decision(from: tall, to: short, generation: 1, now: deadline)
+        #expect(retriedShrink == .resize)
+
+        let repeatedTall = fitting(short, contentHeight: 300)
+        let repeatedGrowth = stability.decision(from: short, to: repeatedTall, generation: 1, now: deadline)
+        #expect(repeatedGrowth == .resize)
+        let repeatedShrink = stability.decision(from: repeatedTall, to: short, generation: 1, now: deadline + .milliseconds(16))
+        #expect(repeatedShrink == .keep)
+    }
+
     @Test func roundsUpFractionalFitAndSettlesAtTheSameHeight() {
         let current = NSRect(x: 120, y: 300, width: 450, height: 350)
         let fitted = PopupPanelSizing.frameToFit(

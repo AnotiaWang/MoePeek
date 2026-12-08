@@ -37,8 +37,8 @@ struct PopupResizeStability {
     }
 
     private struct Growth: Equatable {
-        let from: NSRect
-        let to: NSRect
+        let fromHeight: CGFloat
+        let toHeight: CGFloat
         let generation: Int
     }
 
@@ -48,15 +48,15 @@ struct PopupResizeStability {
 
     mutating func decision(from current: NSRect, to proposed: NSRect, generation: Int, now: ContinuousClock.Instant) -> Decision {
         if proposed.height > current.height + 0.5 {
-            let growth = Growth(from: current, to: proposed, generation: generation)
+            let growth = Growth(fromHeight: current.height, toHeight: proposed.height, generation: generation)
             if retriedGrowth != growth { retriedGrowth = nil }
             lastGrowth = growth
             retryDeadline = now + .milliseconds(300)
         } else if proposed.height < current.height - 0.5,
                   let growth = lastGrowth,
                   growth.generation == generation,
-                  current == growth.to,
-                  abs(proposed.height - growth.from.height) <= 0.5,
+                  abs(current.height - growth.toHeight) <= 0.5,
+                  abs(proposed.height - growth.fromHeight) <= 0.5,
                   let retryDeadline {
             if now < retryDeadline {
                 // If the retry recreated the same cycle, don't start a repeating timer.
