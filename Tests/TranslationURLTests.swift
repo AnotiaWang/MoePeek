@@ -15,6 +15,14 @@ struct TranslationURLTests {
         #expect(try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"content":""}}]}"#).isEmpty)
     }
 
+    @Test func openRouterUsesReadableReasoningDetailsOnlyAsFallback() throws {
+        let details = #"{"choices":[{"delta":{"reasoning":"","reasoning_details":[{"type":"reasoning.text","text":"Thinking "},{"type":"reasoning.encrypted","data":"hidden","text":"also hidden"},{"type":"reasoning.summary","summary":"summary"}],"content":"translation"}}]}"#
+        #expect(try OpenAISSEChunk.events(in: details) == [.reasoning("Thinking "), .reasoning("summary"), .content("translation")])
+
+        let duplicate = #"{"choices":[{"delta":{"reasoning":"Thinking","reasoning_details":[{"type":"reasoning.text","text":"Thinking"}]}}]}"#
+        #expect(try OpenAISSEChunk.events(in: duplicate) == [.reasoning("Thinking")])
+    }
+
     @Test func reportsProviderOutputTokenLimits() throws {
         let openAIError = #expect(throws: TranslationError.self) {
             try OpenAISSEChunk.events(in: #"{"choices":[{"delta":{},"finish_reason":"length"}]}"#)

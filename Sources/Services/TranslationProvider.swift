@@ -275,19 +275,39 @@ struct OpenAISSEChunk: Decodable, Sendable {
 
     struct Delta: Decodable, Sendable {
         let content: String?
-        let reasoning: String?
+        let reasoning: [String]
 
         private enum CodingKeys: String, CodingKey {
             case content, reasoning
             case reasoningContent = "reasoning_content"
+            case reasoningDetails = "reasoning_details"
         }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             content = try container.decodeIfPresent(String.self, forKey: .content)
-            let reasoningContent = try? container.decode(String.self, forKey: .reasoningContent)
-            reasoning = reasoningContent.flatMap { $0.isEmpty ? nil : $0 }
-                ?? (try? container.decode(String.self, forKey: .reasoning))
+            if let text = [CodingKeys.reasoningContent, .reasoning].lazy
+                .compactMap({ try? container.decode(String.self, forKey: $0) })
+                .first(where: { !$0.isEmpty }) {
+                reasoning = [text]
+            } else {
+                let details = (try? container.decode([ReasoningDetail].self, forKey: .reasoningDetails)) ?? []
+                reasoning = details.compactMap(\.readableText).filter { !$0.isEmpty }
+            }
+        }
+
+        private struct ReasoningDetail: Decodable {
+            let type: String?
+            let text: String?
+            let summary: String?
+
+            var readableText: String? {
+                switch type {
+                case "reasoning.text": text
+                case "reasoning.summary": summary
+                default: nil
+                }
+            }
         }
     }
 
@@ -296,8 +316,7 @@ struct OpenAISSEChunk: Decodable, Sendable {
         guard let choice = chunk?.choices.first else { return [] }
         if choice.finishReason == "length" { throw TranslationError.outputTokenLimitReached }
         guard let delta = choice.delta else { return [] }
-        var events: [TranslationStreamEvent] = []
-        if let reasoning = delta.reasoning, !reasoning.isEmpty { events.append(.reasoning(reasoning)) }
+        var events = delta.reasoning.map(TranslationStreamEvent.reasoning)
         if let content = delta.content, !content.isEmpty { events.append(.content(content)) }
         return events
     }
