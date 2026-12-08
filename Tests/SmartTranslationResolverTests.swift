@@ -81,6 +81,20 @@ import Testing
         #expect(result == .manualInput)
     }
 
+    @Test(arguments: [nil, "", " \n\t", "selected"] as [String?])
+    func skipsClipboardSnapshotWhenFallbackIsDisabled(selection: String?) async {
+        let result = await SmartTranslationResolver.resolve(
+            usesClipboardFallback: false,
+            captureClipboardSnapshot: {
+                Issue.record("A disabled clipboard fallback must not capture a snapshot")
+                return .init(rtfd: nil, rtf: nil, html: nil, plain: "clipboard")
+            },
+            grabSelection: { selection.map(RichSourceDocument.plain) }
+        )
+
+        #expect(result == (selection == "selected" ? .selection(.plain("selected")) : .manualInput))
+    }
+
     @Test func preservesRichSelectionAttachments() async {
         let attachment = SourceImageAttachment(id: "img-1", data: Data([1, 2, 3]))
         let selection = RichSourceDocument(

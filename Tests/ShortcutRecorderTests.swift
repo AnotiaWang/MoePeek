@@ -1,9 +1,20 @@
 import AppKit
 import KeyboardShortcuts
 import Testing
+@testable import MoePeek
 
 @MainActor
 struct ShortcutRecorderTests {
+    @Test func globalShortcutConflictExcludesOnlyTheActionBeingRecorded() {
+        let shortcut = KeyboardShortcuts.Shortcut(.d, modifiers: .option)
+        let assignments: [KeyboardShortcuts.Name: KeyboardShortcuts.Shortcut] = [.translateSelection: shortcut]
+        let lookup = { (name: KeyboardShortcuts.Name) in assignments[name] }
+
+        #expect(KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut, excluding: .inputTranslation, shortcutForName: lookup))
+        #expect(!KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut, excluding: .translateSelection, shortcutForName: lookup))
+        #expect(KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut, shortcutForName: lookup))
+    }
+
     @Test func transientEndEditingKeepsRecordingWhileFieldEditorStillHasFocus() async throws {
         let recorder = KeyboardShortcuts.RecorderCocoa(for: .init(UUID().uuidString))
         let window = NSWindow(

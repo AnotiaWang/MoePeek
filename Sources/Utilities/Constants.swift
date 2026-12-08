@@ -175,6 +175,24 @@ extension KeyboardShortcuts.Name {
         KeyboardShortcuts.disable(name)
         return name
     }()
+
+    private static let globalTranslationNames: [Self] = [
+        .smartTranslation,
+        .translateSelection,
+        .ocrScreenshot,
+        .silentOCR,
+        .inputTranslation,
+        .clipboardTranslation,
+    ]
+
+    @MainActor
+    static func isGlobalTranslationShortcutInUse(
+        _ shortcut: KeyboardShortcuts.Shortcut,
+        excluding name: Self? = nil,
+        shortcutForName: @MainActor (Self) -> KeyboardShortcuts.Shortcut? = KeyboardShortcuts.getShortcut(for:)
+    ) -> Bool {
+        globalTranslationNames.contains { $0 != name && shortcutForName($0) == shortcut }
+    }
 }
 
 /// Keeps the swap shortcut popup-local even though the package recorder uses global names.
@@ -228,15 +246,6 @@ enum SwapLanguagesShortcut {
         .init(.deleteForward, modifiers: [.command, .shift]),
     ]
 
-    private static let globalShortcutNames: [KeyboardShortcuts.Name] = [
-        .smartTranslation,
-        .translateSelection,
-        .ocrScreenshot,
-        .silentOCR,
-        .inputTranslation,
-        .clipboardTranslation,
-    ]
-
     static var current: KeyboardShortcuts.Shortcut? {
         KeyboardShortcuts.getShortcut(for: .swapLanguages)
     }
@@ -267,15 +276,15 @@ enum SwapLanguagesShortcut {
             return true
         }
 
-        return globalShortcutNames
-            .compactMap { KeyboardShortcuts.getShortcut(for: $0) }
-            .contains(shortcut)
+        return KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut)
     }
 }
 
 // MARK: - User Defaults Keys
 
 extension Defaults.Keys {
+    static let smartTranslationUsesClipboardFallback = Key<Bool>("smartTranslationUsesClipboardFallback", default: true)
+
     // Optional HTTP CONNECT proxy for Google Translate.
     static let googleProxyEnabled = Key<Bool>("provider_google_proxyEnabled", default: false)
     static let googleProxyHost = Key<String>("provider_google_proxyHost", default: "127.0.0.1")
