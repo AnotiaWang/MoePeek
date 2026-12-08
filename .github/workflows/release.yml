@@ -22,6 +22,8 @@ jobs:
   build:
     runs-on: macos-26
     environment: Prod
+    env:
+      RELEASES_URL: https://github.com/${{ github.repository }}/releases
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,6 +69,7 @@ jobs:
           MOEPEEK_CODE_SIGN_IDENTITY = $SIGNING_IDENTITY_HASH
           MOEPEEK_DEVELOPMENT_TEAM = $DEVELOPMENT_TEAM
           SPARKLE_ED_PUBLIC_KEY = $SPARKLE_ED_PUBLIC_KEY
+          SPARKLE_FEED_URL = https:/\$()/${RELEASES_URL#https://}/latest/download/appcast.xml
           EOF
 
       - name: Resolve dependencies and generate project
@@ -196,10 +199,10 @@ jobs:
           cp "MoePeek-v${{ steps.version.outputs.version }}-macOS.zip" build/release/
 
           # Download existing appcast to preserve history (skip if first release or invalid)
-          curl -sfL "https://github.com/cosZone/MoePeek/releases/latest/download/appcast.xml" \
+          curl -sfL "$RELEASES_URL/latest/download/appcast.xml" \
             -o appcast.xml || rm -f appcast.xml
 
-          DOWNLOAD_URL="https://github.com/cosZone/MoePeek/releases/download/v${{ steps.version.outputs.version }}"
+          DOWNLOAD_URL="$RELEASES_URL/download/v${{ steps.version.outputs.version }}"
           /tmp/sparkle/bin/generate_appcast \
             --ed-key-file <(echo "$SPARKLE_ED_PRIVATE_KEY") \
             --download-url-prefix "$DOWNLOAD_URL/" \

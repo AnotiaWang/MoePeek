@@ -9,3 +9,6 @@ MOEPEEK_DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // Sparkle EdDSA public key for auto-update verification (optional for development)
 // Generate with: ./bin/generate_keys (from Sparkle distribution)
 // SPARKLE_ED_PUBLIC_KEY =
+
+// Optional feed override. $() prevents xcconfig from reading the URL's // as a comment.
+// SPARKLE_FEED_URL = https:/$()/github.com/OWNER/REPO/releases/latest/download/appcast.xml
