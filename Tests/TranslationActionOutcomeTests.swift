@@ -438,9 +438,9 @@ private struct TestTranslationProvider: TranslationProvider {
         _: String,
         from _: String?,
         to _: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            continuation.yield("translated")
+            continuation.yield(.content("translated"))
             continuation.finish()
         }
     }

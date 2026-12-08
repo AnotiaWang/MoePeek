@@ -44,7 +44,7 @@ struct DeepLXProvider: TranslationProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         singleResultStream { [self] in try await translate(text, from: sourceLang, to: targetLang) }
     }
 

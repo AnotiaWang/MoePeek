@@ -47,6 +47,7 @@ struct AnthropicSettingsView: View {
         Form {
             Section("API Configuration") {
                 apiConfigurationSection
+                ReasoningEffortPicker(key: provider.reasoningEffortKey)
             }
 
             Section("Parallel Models") {

@@ -16,6 +16,7 @@ struct GeneralSettingsView: View {
     @Default(.popupFontSize) private var popupFontSize
     @Default(.popupFontName) private var popupFontName
     @Default(.renderMarkdownResults) private var renderMarkdownResults
+    @Default(.reasoningDisplay) private var reasoningDisplay
     @Default(.captureRichText) private var captureRichText
     @Default(.popupRememberPosition) private var popupRememberPosition
     @Default(.sourceLanguage) private var sourceLanguage
@@ -175,6 +176,11 @@ struct GeneralSettingsView: View {
             }
 
             Section("Popup Panel") {
+                Picker("Show Reasoning", selection: $reasoningDisplay) {
+                    Text("Off").tag(ReasoningDisplay.off)
+                    Text("Status Only").tag(ReasoningDisplay.status)
+                    Text("Live Preview").tag(ReasoningDisplay.livePreview)
+                }
                 Toggle("Remember Last Popup Position", isOn: $popupRememberPosition)
 
                 LabeledContent("Default Width: \(popupDefaultWidth)") {

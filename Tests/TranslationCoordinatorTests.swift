@@ -1,3 +1,4 @@
+import Defaults
 import SwiftUI
 import Testing
 @testable import MoePeek
@@ -5,6 +6,34 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct TranslationCoordinatorTests {
+    @Test func reasoningStaysSeparateFromTheCopyableTranslation() async {
+        let previousDisplay = Defaults[.reasoningDisplay]
+        Defaults[.reasoningDisplay] = .status
+        defer { Defaults[.reasoningDisplay] = previousDisplay }
+
+        let (stream, continuation) = AsyncThrowingStream<TranslationStreamEvent, Error>.makeStream()
+        defer { continuation.finish() }
+        let provider = ReasoningTestProvider(stream: stream)
+        let preferences = ProviderTestPreferences(enabled: [provider.id], onDemand: [], order: [provider.id])
+        let coordinator = TranslationCoordinator(
+            permissionManager: PermissionManager(),
+            registry: preferences.registry(providers: [provider])
+        )
+        let slot = "\(provider.id):test-model"
+        coordinator.translate("source")
+        continuation.yield(.reasoning("checking context"))
+        #expect(await eventually { coordinator.providerReasoning[slot]?.text == "checking context" })
+        #expect(coordinator.providerStates[slot] == .translating)
+
+        continuation.yield(.content("answer"))
+        continuation.finish()
+        #expect(await eventually { isCompleted(coordinator.providerStates[slot]) })
+        #expect(coordinator.providerStates[slot] == .completed(text: "answer"))
+        #expect(coordinator.providerReasoning[slot]?.duration != nil)
+        coordinator.dismiss()
+        #expect(coordinator.providerReasoning.isEmpty)
+    }
+
     @Test func keepsOnDemandProviderIdleUntilRequestedAndResetsForNewText() async {
         let preferences = ProviderTestPreferences(
             enabled: ["automatic", "manual"],
@@ -203,7 +232,7 @@ private struct RecordingProvider: TranslationProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         stream(text: text, slot: id)
     }
 
@@ -212,7 +241,7 @@ private struct RecordingProvider: TranslationProvider {
         from sourceLang: String?,
         to targetLang: String,
         model: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         stream(text: text, slot: "\(id):\(model)")
     }
 
@@ -220,7 +249,7 @@ private struct RecordingProvider: TranslationProvider {
         AnyView(EmptyView())
     }
 
-    private func stream(text: String, slot: String) -> AsyncThrowingStream<String, Error> {
+    private func stream(text: String, slot: String) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         singleResultStream {
             let attempt = await recorder.record(slot)
             if failsFirstAttempt, attempt == 1 {
@@ -233,4 +262,23 @@ private struct RecordingProvider: TranslationProvider {
 
 private enum RecordingProviderError: Error {
     case failed
+}
+
+private struct ReasoningTestProvider: TranslationProvider {
+    let stream: AsyncThrowingStream<TranslationStreamEvent, Error>
+    let id = "reasoning-test"
+    let displayName = "Reasoning Test"
+    let iconSystemName = "brain"
+    let supportsStreaming = true
+    let supportsReasoning = true
+    let isAvailable = true
+    let activeModels = ["test-model"]
+    @MainActor var isConfigured: Bool { true }
+
+    func translateStream(_ text: String, from sourceLang: String?, to targetLang: String)
+        -> AsyncThrowingStream<TranslationStreamEvent, Error> {
+        stream
+    }
+
+    @MainActor func makeSettingsView() -> AnyView { AnyView(EmptyView()) }
 }

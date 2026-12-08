@@ -24,12 +24,12 @@ struct AppleTranslationProvider: TranslationProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let result = try await translate(text, from: sourceLang, to: targetLang)
-                    continuation.yield(result)
+                    continuation.yield(.content(result))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

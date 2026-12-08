@@ -31,6 +31,12 @@ final class TranslationCoordinator {
         case error(message: String)
     }
 
+    struct ProviderReasoning: Equatable {
+        let startedAt = Date()
+        var duration: TimeInterval?
+        var text = ""
+    }
+
     private(set) var phase: Phase = .idle
     private(set) var sourceText: String = ""
     /// Images captured with rich source text, keyed by placeholder id. Released with the request.
@@ -38,6 +44,7 @@ final class TranslationCoordinator {
     private(set) var detectedLanguage: String?
     private(set) var targetLanguage: String = ""
     private(set) var providerStates: [String: ProviderState] = [:]
+    private(set) var providerReasoning: [String: ProviderReasoning] = [:]
     /// Setting a non-nil error also auto-unpins, so an error never appears in a frozen pinned panel.
     private(set) var globalError: String? {
         didSet {
@@ -462,24 +469,39 @@ final class TranslationCoordinator {
         }
         guard !Task.isCancelled, generation == translationGeneration else { return }
         providerStates[provider.id] = .translating
+        if provider.supportsReasoning, Defaults[.reasoningDisplay] != .off {
+            providerReasoning[provider.id] = ProviderReasoning()
+        }
 
         do {
             var accumulated = ""
-            for try await chunk in provider.translateStream(text, from: sourceLang, to: targetLang) {
+            for try await event in provider.translateStream(text, from: sourceLang, to: targetLang) {
                 guard !Task.isCancelled, generation == translationGeneration else { return }
-                accumulated += chunk
-                providerStates[provider.id] = .streaming(partial: accumulated)
+                switch event {
+                case let .reasoning(text):
+                    providerReasoning[provider.id]?.text += text
+                case let .content(text):
+                    guard !text.isEmpty else { continue }
+                    if let startedAt = providerReasoning[provider.id]?.startedAt,
+                       providerReasoning[provider.id]?.duration == nil {
+                        providerReasoning[provider.id]?.duration = max(0, Date().timeIntervalSince(startedAt))
+                    }
+                    accumulated += text
+                    providerStates[provider.id] = .streaming(partial: accumulated)
+                }
             }
 
             guard !Task.isCancelled, generation == translationGeneration else { return }
 
             if accumulated.isEmpty {
+                providerReasoning.removeValue(forKey: provider.id)
                 providerStates[provider.id] = .error(message: String(localized: "Translation returned empty result"))
             } else {
                 providerStates[provider.id] = .completed(text: accumulated)
             }
         } catch {
             guard !Task.isCancelled, generation == translationGeneration else { return }
+            providerReasoning.removeValue(forKey: provider.id)
             providerStates[provider.id] = .error(message: error.localizedDescription)
         }
     }
@@ -489,6 +511,7 @@ final class TranslationCoordinator {
             task.cancel()
         }
         activeTasks.removeAll()
+        providerReasoning.removeAll()
     }
 
     private func showCopyFeedback(forProviderID providerID: String) {

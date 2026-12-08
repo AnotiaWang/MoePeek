@@ -6,6 +6,46 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct TranslationURLTests {
+    @Test func openAISSESeparatesReasoningFromContent() {
+        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning_content":"one","content":"translated"}}]}"#)
+            == [.reasoning("one"), .content("translated")])
+        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":"two"}}]}"#) == [.reasoning("two")])
+        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"reasoning":{"unexpected":true},"content":"answer"}}]}"#)
+            == [.content("answer")])
+        #expect(OpenAISSEChunk.events(in: #"{"choices":[{"delta":{"content":""}}]}"#).isEmpty)
+    }
+
+    @Test func anthropicSSESeparatesThinkingFromText() throws {
+        let decoder = JSONDecoder()
+        let reasoning = try decoder.decode(AnthropicSSEEvent.self, from: Data(
+            #"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"checking"}}"#.utf8
+        ))
+        let content = try decoder.decode(AnthropicSSEEvent.self, from: Data(
+            #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"translation"}}"#.utf8
+        ))
+        #expect(reasoning.translationEvent == .reasoning("checking"))
+        #expect(content.translationEvent == .content("translation"))
+    }
+
+    @Test(arguments: ReasoningEffort.allCases)
+    func reasoningEffortMapsToRequestBody(effort: ReasoningEffort) {
+        let chat = openAIChatBody(model: "model", systemPrompt: "prompt", text: "text", effort: effort)
+        let anthropic = AnthropicProvider.requestBody(model: "model", systemPrompt: "prompt", text: "text", maxTokens: 4096, effort: effort)
+        #expect(chat["reasoning_effort"] as? String == (effort == .default ? nil : effort.rawValue))
+        #expect(anthropic["temperature"] == nil)
+        if effort == .default {
+            #expect(anthropic["thinking"] == nil)
+            #expect(anthropic["max_tokens"] as? Int == 4096)
+            #expect(effort.timeout(default: 30) == 30)
+        } else {
+            let thinking = anthropic["thinking"] as? [String: Any]
+            #expect(thinking?["type"] as? String == "enabled")
+            #expect(thinking?["budget_tokens"] as? Int == effort.anthropicBudget)
+            #expect((anthropic["max_tokens"] as? Int ?? 0) > (effort.anthropicBudget ?? 0))
+            #expect(effort.timeout(default: 30) > 30)
+        }
+    }
+
     @Test(arguments: [
         "Hello & goodbye? 100% + # = 中文🙂\nSecond line",
         "https://example.test/?a=1&b=2#section",
@@ -65,9 +105,9 @@ private struct URLTestProvider: TranslationProvider {
     let isAvailable = true
     @MainActor var isConfigured: Bool { true }
 
-    func translateStream(_ text: String, from sourceLang: String?, to targetLang: String) -> AsyncThrowingStream<String, Error> {
+    func translateStream(_ text: String, from sourceLang: String?, to targetLang: String) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
-            continuation.yield(text)
+            continuation.yield(.content(text))
             continuation.finish()
         }
     }
