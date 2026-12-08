@@ -118,6 +118,10 @@ struct PopupPanelLayoutTests {
         coordinator.translate("Short result")
         coordinator.isPinned = true
         controller.showAtCursor()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !coordinator.allFinished, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         try await Task.sleep(for: .milliseconds(200))
         let visiblePanel = NSApp.windows.compactMap { $0 as? PopupPanel }.first(where: \.isVisible)
         let panel = try #require(visiblePanel)

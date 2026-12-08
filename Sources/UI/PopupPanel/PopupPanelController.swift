@@ -13,6 +13,8 @@ final class PopupPanelController {
     private var panelMoveObserver: NSObjectProtocol?
     private var resultLayout = PopupResultLayout()
     private var resizeTask: Task<Void, Never>?
+    private var resizeRetryTask: Task<Void, Never>?
+    private var resizeStability = PopupResizeStability()
 
     private let coordinator: TranslationCoordinator
     private let ttsCoordinator: TTSCoordinator?
@@ -33,6 +35,7 @@ final class PopupPanelController {
 
     deinit {
         resizeTask?.cancel()
+        resizeRetryTask?.cancel()
         if let observer = panelMoveObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -112,6 +115,8 @@ final class PopupPanelController {
     func dismiss() {
         resizeTask?.cancel()
         resizeTask = nil
+        resizeRetryTask?.cancel()
+        resizeRetryTask = nil
         copyShortcutDismissTask?.cancel()
         copyShortcutDismissTask = nil
         dismissMonitor?.stop()
@@ -127,6 +132,7 @@ final class PopupPanelController {
         // avoiding stale @Observable state from previous translation sessions.
         panel = nil
         resultLayout = PopupResultLayout()
+        resizeStability = PopupResizeStability()
         coordinator.dismiss()
         onDismiss?()
 
@@ -216,8 +222,11 @@ final class PopupPanelController {
     }
 
     private func resizeForResultContent() {
+        resizeRetryTask?.cancel()
+        resizeRetryTask = nil
+        let generation = coordinator.translationGeneration
         guard let panel, panel.isVisible, !panel.isUserResizing,
-              panel.manualResizeGeneration != coordinator.translationGeneration,
+              panel.manualResizeGeneration != generation,
               let resultContentHeight = resultLayout.contentHeight,
               let resultViewportHeight = resultLayout.viewportHeight,
               let measuredContainerHeight = resultLayout.containerHeight,
@@ -237,6 +246,23 @@ final class PopupPanelController {
         guard abs(frame.height - panel.frame.height) > 0.5
             || abs(frame.origin.y - panel.frame.origin.y) > 0.5
         else { return }
+        switch resizeStability.decision(from: panel.frame, to: frame, generation: generation, now: .now) {
+        case .keep:
+            return
+        case let .retry(deadline):
+            resizeRetryTask = Task { @MainActor [weak self] in
+                do {
+                    try await ContinuousClock().sleep(until: deadline)
+                } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.resizeRetryTask = nil
+                guard self.coordinator.translationGeneration == generation else { return }
+                self.resizeForResultContent()
+            }
+            return
+        case .resize:
+            break
+        }
         if abs(frame.origin.y - panel.frame.origin.y) > 0.5 {
             panel.suppressNextMoveSave += 1
         }
