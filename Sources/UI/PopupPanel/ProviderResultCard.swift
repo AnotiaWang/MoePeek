@@ -11,11 +11,13 @@ struct ProviderResultCard: View {
     @Binding var isExpanded: Bool
     let isCopyFeedbackActive: Bool
     let copyFeedbackGeneration: Int
+    var displayIndex: Int? = nil
     var onCopy: (() -> Void)?
     var onTranslate: (() -> Void)?
     var onRetry: (() -> Void)?
     var attachments: [String: SourceImageAttachment] = [:]
     @State private var isCopyPulsing = false
+    @State private var isHeaderHovered = false
     @State private var pulseTask: Task<Void, Never>?
     @Default(.popupFontSize) private var fontSize
     @Default(.popupFontName) private var fontName
@@ -26,9 +28,24 @@ struct ProviderResultCard: View {
     @State private var showsFullReasoning = false
     @Environment(\.ttsCoordinator) private var ttsCoordinator
     @Environment(\.popupPanel) private var popupPanel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var cardBackgroundColor: Color {
+        reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color(nsColor: .quaternarySystemFill)
+    }
+
+    private var cardBorderColor: Color {
+        Color(nsColor: .separatorColor).opacity(colorSchemeContrast == .increased ? 0.9 : 0.55)
+    }
+
+    private var cardBorderWidth: CGFloat {
+        colorSchemeContrast == .increased ? 1 : 0.5
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let content = VStack(alignment: .leading, spacing: 0) {
             // Header — always visible
             HStack(spacing: 6) {
                 header
@@ -37,6 +54,8 @@ struct ProviderResultCard: View {
                 }
             }
             .padding(.horizontal, 8)
+            .background(isHeaderHovered ? Color.primary.opacity(0.05) : .clear)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHeaderHovered)
 
             // Body — visible when expanded
             if isExpanded {
@@ -48,16 +67,14 @@ struct ProviderResultCard: View {
                     .padding(.vertical, 6)
             }
         }
-        .background(Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
         .onChange(of: reasoning?.startedAt) { _, _ in showsFullReasoning = false }
         .onChange(of: copyFeedbackGeneration) { _, _ in
             guard isCopyFeedbackActive else { return }
             pulseTask?.cancel()
+            guard !reduceMotion else {
+                isCopyPulsing = false
+                return
+            }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.55)) {
                 isCopyPulsing = true
             }
@@ -73,26 +90,63 @@ struct ProviderResultCard: View {
             pulseTask?.cancel()
             pulseTask = nil
         }
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let concentric = ConcentricRectangle(
+                corners: .concentric(minimum: .fixed(PopupMetrics.cardCornerRadius)),
+                isUniform: true
+            )
+            content
+                .background(cardBackgroundColor, in: concentric)
+                .clipShape(concentric)
+                .overlay(
+                    concentric
+                        .stroke(cardBorderColor, lineWidth: cardBorderWidth)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            legacyStyledCard(content)
+        }
+        #else
+        legacyStyledCard(content)
+        #endif
+    }
+
+    private func legacyStyledCard<Content: View>(_ content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PopupMetrics.cardCornerRadius, style: .continuous)
+        return content
+            .background(cardBackgroundColor, in: shape)
+            .clipShape(shape)
+            .overlay(
+                shape
+                    .strokeBorder(cardBorderColor, lineWidth: cardBorderWidth)
+                    .allowsHitTesting(false)
+            )
     }
 
     private var header: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            if reduceMotion {
                 isExpanded.toggle()
+            } else {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isExpanded.toggle()
+                }
             }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: CGFloat(fontSize - 4)))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .frame(width: 10)
+                    .accessibilityHidden(true)
 
-                ProviderIconView(provider: provider, font: .system(size: CGFloat(fontSize - 2)), size: CGFloat(fontSize + 2))
+                ProviderIconView(provider: provider, font: .callout, size: 15)
                     .foregroundStyle(.secondary)
 
                 Text(provider.displayName)
-                    .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
-                    .fontWeight(.medium)
+                    .font(.subheadline.weight(.medium))
                     .lineLimit(reasoning != nil && reasoningDisplay != .off ? 1 : nil)
 
                 Spacer()
@@ -100,10 +154,19 @@ struct ProviderResultCard: View {
                 statusIndicator
             }
             .padding(.vertical, 6)
+            .frame(minHeight: PopupMetrics.iconButtonSize)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background { InteractiveMarker() }
+        .accessibilityHint(isExpanded ? "Collapse translation result" : "Expand translation result")
+        .background {
+            ZStack {
+                InteractiveMarker()
+                NonActivatingHoverTracking { hovering in
+                    isHeaderHovered = hovering
+                }
+            }
+        }
     }
 
     private func thinkingStatus(_ reasoning: TranslationCoordinator.ProviderReasoning) -> some View {
@@ -113,14 +176,14 @@ struct ProviderResultCard: View {
                 let formatted = seconds.formatted(.number.precision(.fractionLength(1)))
                 Text("Thinking · \(formatted)s")
                     .monospacedDigit()
-                    .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
             if reasoningDisplay == .livePreview {
                 Text(String(reasoning.text.suffix(240)))
-                    .font(.popup(name: fontName, size: CGFloat(max(fontSize - 2, 8))))
+                    .font(.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -131,37 +194,34 @@ struct ProviderResultCard: View {
     @ViewBuilder
     private func reasoningChip(_ reasoning: TranslationCoordinator.ProviderReasoning, duration: TimeInterval) -> some View {
         let formatted = duration.formatted(.number.precision(.fractionLength(1)))
-        let label = Text("Thought for \(formatted)s")
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .font(.popup(name: fontName, size: CGFloat(max(fontSize - 3, 8))))
-            .padding(.horizontal, 5)
-            .background(.quaternary, in: Capsule())
         if !reasoning.text.isEmpty {
-            Button {
-                showsFullReasoning.toggle()
-            } label: {
-                label
-            }
-            .buttonStyle(.plain)
-            .background { InteractiveMarker() }
-            .popover(isPresented: $showsFullReasoning) {
-                ScrollView {
-                    Text(reasoning.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                }
-                .frame(width: 320, height: 180)
-                .background { ReasoningPopoverWindowMarker(panel: popupPanel) }
-            }
+            ReasoningChipButton(
+                formattedDuration: formatted,
+                reasoningText: reasoning.text,
+                isPresented: $showsFullReasoning,
+                popupPanel: popupPanel
+            )
         } else {
-            label.foregroundStyle(.secondary)
+            Text("Thought for \(formatted)s")
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(.quaternary, in: Capsule())
         }
     }
 
     private func isSpeaking(_ text: String) -> Bool {
         ttsCoordinator?.isPlaying(text) ?? false
+    }
+
+    private var copyHelpText: String {
+        if let displayIndex, displayIndex < 9 {
+            return String(localized: "Copy (⌘\(displayIndex + 1))")
+        }
+        return String(localized: "Copy")
     }
 
     // MARK: - Status Indicator
@@ -171,30 +231,37 @@ struct ProviderResultCard: View {
         switch state {
         case .awaitingUser:
             Image(systemName: "play.circle")
-                .font(.system(size: CGFloat(fontSize - 2)))
+                .font(.callout)
                 .foregroundStyle(.secondary)
+                .accessibilityLabel("Ready to translate")
         case .waiting:
             Circle()
                 .fill(.tertiary)
                 .frame(width: 6, height: 6)
+                .accessibilityLabel("Waiting")
         case .translating:
             ProgressView()
                 .controlSize(.mini)
+                .accessibilityLabel("Translating")
         case .streaming:
             ProgressView()
                 .controlSize(.mini)
+                .accessibilityLabel("Translating")
         case .completed:
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: CGFloat(fontSize - 2)))
+                .font(.callout)
                 .foregroundStyle(.green)
+                .accessibilityLabel("Completed")
         case .truncated:
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: CGFloat(fontSize - 2)))
+                .font(.callout)
                 .foregroundStyle(.orange)
+                .accessibilityLabel("Output truncated")
         case .error:
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: CGFloat(fontSize - 2)))
+                .font(.callout)
                 .foregroundStyle(.red)
+                .accessibilityLabel("Translation failed")
         }
     }
 
@@ -206,7 +273,7 @@ struct ProviderResultCard: View {
         case .awaitingUser:
             HStack(spacing: 8) {
                 Text("Ready to translate.")
-                    .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
 
                 Spacer()
@@ -214,23 +281,22 @@ struct ProviderResultCard: View {
                 if let onTranslate {
                     Button(action: onTranslate) {
                         Label("Translate", systemImage: "play.fill")
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                 }
             }
             .background { InteractiveMarker() }
         case .waiting:
             Text("Waiting…")
-                .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                .font(.callout)
                 .foregroundStyle(.tertiary)
         case .translating:
             if let reasoning, reasoningDisplay != .off {
                 thinkingStatus(reasoning)
             } else {
                 Text("Translating…")
-                    .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         case let .streaming(partial):
@@ -248,9 +314,9 @@ struct ProviderResultCard: View {
     }
 
     private func translationIssue(_ message: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Label(message, systemImage: "exclamationmark.triangle")
-                .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                .font(.callout)
                 .foregroundStyle(color)
 
             if let onRetry {
@@ -258,10 +324,9 @@ struct ProviderResultCard: View {
                     Spacer()
                     Button(action: onRetry) {
                         Label("Retry", systemImage: "arrow.clockwise")
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                 }
             }
         }
@@ -276,20 +341,54 @@ struct ProviderResultCard: View {
         let font = Font.popup(name: fontName, size: CGFloat(fontSize))
         let spokenText = MarkdownSupport.speakableText(text)
 
-        return VStack(alignment: .leading, spacing: 4) {
-            if offersMarkdown && viewMode != .source {
-                MarkdownResultView(text: text, font: font, attachments: attachments, showsAttachments: viewMode == .rich)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Text(text)
-                    .font(font)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if offersMarkdown && viewMode != .source {
+                    MarkdownResultView(text: text, font: font, attachments: attachments, showsAttachments: viewMode == .rich)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(text)
+                        .font(font)
+                        .lineSpacing(3)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .contextMenu {
+                if let onCopy {
+                    Button {
+                        onCopy()
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                }
+                if canSpeak, let ttsCoordinator {
+                    Button {
+                        if isSpeaking(spokenText) {
+                            ttsCoordinator.stop()
+                        } else {
+                            ttsCoordinator.speak(spokenText, language: targetLanguage)
+                        }
+                    } label: {
+                        Label(
+                            isSpeaking(spokenText) ? "Stop Speaking" : "Speak",
+                            systemImage: isSpeaking(spokenText) ? "speaker.slash" : "speaker.wave.2"
+                        )
+                    }
+                }
+                if let onRetry {
+                    Divider()
+                    Button {
+                        onRetry()
+                    } label: {
+                        Label("Retry", systemImage: "arrow.clockwise")
+                    }
+                }
             }
 
             if offersMarkdown || (canSpeak && ttsCoordinator != nil) || onCopy != nil {
-                HStack {
+                HStack(spacing: 6) {
                     Spacer()
 
                     if offersMarkdown {
@@ -301,31 +400,31 @@ struct ProviderResultCard: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .controlSize(.mini)
+                        .controlSize(.small)
                         .labelsHidden()
                         .fixedSize()
                         .help("Switch result view")
                     }
 
                     if canSpeak, let ttsCoordinator {
+                        let speaking = isSpeaking(spokenText)
                         Button {
-                            if isSpeaking(spokenText) {
+                            if speaking {
                                 ttsCoordinator.stop()
                             } else {
                                 ttsCoordinator.speak(spokenText, language: targetLanguage)
                             }
                         } label: {
                             HStack(spacing: 2) {
-                                Image(systemName: isSpeaking(spokenText) ? "speaker.wave.3.fill" : "speaker.wave.2")
+                                Image(systemName: speaking ? "speaker.wave.3.fill" : "speaker.wave.2")
                                 if targetLanguage.hasPrefix("en") {
                                     Text(ttsAccent.shortLabel)
                                 }
                             }
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .help("Speak")
+                        .controlSize(.small)
+                        .help(speaking ? "Stop Speaking" : "Speak")
                     }
 
                     if let onCopy {
@@ -334,18 +433,115 @@ struct ProviderResultCard: View {
                                 isCopyFeedbackActive ? "Copied" : "Copy",
                                 systemImage: isCopyFeedbackActive ? "checkmark" : "doc.on.doc"
                             )
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .controlSize(.small)
                         .tint(isCopyFeedbackActive ? .green : nil)
-                        .scaleEffect(isCopyPulsing ? 1.08 : 1)
-                        .animation(.easeInOut(duration: 0.12), value: isCopyFeedbackActive)
+                        .help(copyHelpText)
+                        .scaleEffect(!reduceMotion && isCopyPulsing ? 1.08 : 1)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: isCopyFeedbackActive)
                     }
                 }
             }
         }
         .background { InteractiveMarker() }
+    }
+}
+
+private struct ReasoningChipButton: View {
+    let formattedDuration: String
+    let reasoningText: String
+    @Binding var isPresented: Bool
+    let popupPanel: PopupPanel?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @State private var isCopied = false
+    @State private var copyResetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Text("Thought for \(formattedDuration)s")
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(isHovered ? Color.primary.opacity(0.12) : Color.primary.opacity(0.06))
+                )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .help("Show Thinking Process")
+        .background {
+            ZStack {
+                InteractiveMarker()
+                NonActivatingHoverTracking { hovering in
+                    isHovered = hovering
+                }
+            }
+        }
+        .popover(isPresented: $isPresented) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("Thinking Process")
+                        .font(.subheadline.weight(.semibold))
+
+                    Text("\(formattedDuration)s")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(reasoningText, forType: .string)
+                        isCopied = true
+                        copyResetTask?.cancel()
+                        copyResetTask = Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            guard !Task.isCancelled else { return }
+                            isCopied = false
+                        }
+                    } label: {
+                        Label(
+                            isCopied ? "Copied" : "Copy",
+                            systemImage: isCopied ? "checkmark" : "doc.on.doc"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(isCopied ? .green : nil)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
+                Divider()
+
+                ScrollView {
+                    Text(reasoningText)
+                        .font(.callout)
+                        .lineSpacing(3)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+            }
+            .frame(minWidth: 280, idealWidth: 320, maxWidth: 380, minHeight: 90, idealHeight: 180, maxHeight: 280)
+            .background { ReasoningPopoverWindowMarker(panel: popupPanel) }
+            .onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
+                isCopied = false
+            }
+        }
     }
 }
 

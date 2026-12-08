@@ -32,6 +32,11 @@ final class CopyToastPanel: NSPanel {
 private extension NSWindow {
     /// Fades the whole window — shadow included. `order` runs while the window is still invisible.
     func toastFadeIn(duration: TimeInterval, order: () -> Void) {
+        if duration <= 0 {
+            alphaValue = 1
+            order()
+            return
+        }
         alphaValue = 0
         order()
         NSAnimationContext.runAnimationGroup { context in
@@ -43,6 +48,11 @@ private extension NSWindow {
 
     /// Safe to interrupt: the handler checks opacity before hiding, so a re-shown toast is rescued.
     func toastFadeOut(duration: TimeInterval) {
+        if duration <= 0 {
+            alphaValue = 0
+            orderOut(nil)
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -65,10 +75,32 @@ private extension NSWindow {
 }
 
 /// The message pill. The glyph trails the message and is the tone: the message says what
-/// happened, the icon only says how it went. Dark dimming over the material is what makes
-/// the capsule read against any backdrop — the bare material alone renders near-invisible.
+/// happened, the icon only says how it went.
 private struct MessagePillView: View {
     let message: String
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesNativeLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !reduceTransparency {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    private var borderColor: Color {
+        if colorSchemeContrast == .increased {
+            return Color.primary.opacity(0.4)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10)
+    }
+
+    private var borderWidth: CGFloat {
+        colorSchemeContrast == .increased ? 1 : 0.5
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -81,31 +113,21 @@ private struct MessagePillView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.green)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         .fixedSize()
-        .background(Color.black.opacity(0.12))
-        .background(VisualEffectView(material: .popover))
+        .background {
+            if reduceTransparency {
+                Color(nsColor: .windowBackgroundColor)
+            }
+        }
         .clipShape(Capsule())
-    }
-}
-
-private struct VisualEffectView: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .hudWindow
-    var blending: NSVisualEffectView.BlendingMode = .behindWindow
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blending
-        view.state = .active
-        view.isEmphasized = false
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = material
-        view.blendingMode = blending
+        .overlay {
+            if !usesNativeLiquidGlass || colorSchemeContrast == .increased {
+                Capsule()
+                    .strokeBorder(borderColor, lineWidth: borderWidth)
+            }
+        }
     }
 }
 
@@ -132,28 +154,78 @@ final class CopyToastController {
         let content = host.fittingSize
         host.setFrameSize(content)
         panel.setContentSize(content)
-        panel.contentView = host
+        panel.contentView = makeBackdropView(wrapping: host, size: content)
         place(panel)
+
+        let effectiveEnterDuration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : enterDuration
         // A panel already on screen may be mid-fade; bring it back rather than starting over.
         if panel.isVisible {
             panel.toastCancelFade()
         } else {
-            panel.toastFadeIn(duration: enterDuration) { panel.orderFrontRegardless() }
+            panel.toastFadeIn(duration: effectiveEnterDuration) { panel.orderFrontRegardless() }
         }
+        announceForVoiceOver(message)
         scheduleDismissal()
+    }
+
+    private func makeBackdropView(wrapping host: NSView, size: CGSize) -> NSView {
+        let bounds = NSRect(origin: .zero, size: size)
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        let radius = size.height / 2
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let glassView = NSGlassEffectView(frame: bounds)
+            glassView.style = .regular
+            glassView.cornerRadius = radius
+            glassView.contentView = host
+            return glassView
+        }
+        #endif
+
+        let effectView = NSVisualEffectView(frame: bounds)
+        effectView.material = .hudWindow
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.isEmphasized = false
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = radius
+        effectView.layer?.cornerCurve = .continuous
+        effectView.layer?.masksToBounds = true
+        effectView.addSubview(host)
+        return effectView
+    }
+
+    private func announceForVoiceOver(_ message: String) {
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
     }
 
     private func scheduleDismissal() {
         dismissal?.cancel()
+        let dwellDuration = dwell
         dismissal = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(dwell))
-            guard !Task.isCancelled else { return }
-            self?.panel?.toastFadeOut(duration: exitDuration)
+            try? await Task.sleep(for: .seconds(dwellDuration))
+            guard !Task.isCancelled, let self else { return }
+            let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : self.exitDuration
+            self.panel?.toastFadeOut(duration: duration)
         }
     }
 
     private func place(_ panel: NSPanel) {
-        guard let visible = NSScreen.main?.visibleFrame else { return }
+        let mouseLocation = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        else { return }
+        let visible = screen.visibleFrame
         panel.setFrameOrigin(
             NSPoint(x: visible.midX - panel.frame.width / 2, y: visible.minY + edgeInset))
     }

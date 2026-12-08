@@ -43,15 +43,60 @@ struct MarkdownResultView: View {
                     .foregroundStyle(.secondary)
             }
         } else {
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(placeholder.url.absoluteString, forType: .string)
-            } label: {
-                Text(placeholder.label)
-                    .foregroundStyle(Color.accentColor)
+            RemoteImagePlaceholderButton(placeholder: placeholder)
+        }
+    }
+}
+
+private struct RemoteImagePlaceholderButton: View {
+    let placeholder: MarkdownImagePlaceholder
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @State private var isCopied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(placeholder.url.absoluteString, forType: .string)
+            isCopied = true
+            resetTask?.cancel()
+            resetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                isCopied = false
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(placeholder.label)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isCopied ? "checkmark" : "link")
+                    .font(.caption2)
+                Text(isCopied ? String(localized: "Copied URL") : placeholder.label)
+                    .underline(isHovered && !isCopied)
+            }
+            .foregroundStyle(isCopied ? Color.green : Color.accentColor)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.06) : .clear)
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isCopied)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .help("Click to copy image URL")
+        .accessibilityLabel(placeholder.label)
+        .background {
+            ZStack {
+                InteractiveMarker()
+                NonActivatingHoverTracking { hovering in
+                    isHovered = hovering
+                }
+            }
+        }
+        .onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
         }
     }
 }

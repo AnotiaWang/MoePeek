@@ -4,17 +4,18 @@ import SwiftUI
 
 /// Manages the lifecycle and positioning of the popup translation panel.
 @MainActor
-final class PopupPanelController {
+final class PopupPanelController: NSObject, NSWindowDelegate {
     var onDismiss: (() -> Void)?
 
     private var panel: PopupPanel?
     private var dismissMonitor: PopupDismissMonitor?
     private var copyShortcutDismissTask: Task<Void, Never>?
-    private var panelMoveObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var panelMoveObserver: NSObjectProtocol?
     private var resultLayout = PopupResultLayout()
     private var resizeTask: Task<Void, Never>?
     private var resizeRetryTask: Task<Void, Never>?
     private var resizeStability = PopupResizeStability()
+    private var liveResizeStartHeight: CGFloat?
 
     private let coordinator: TranslationCoordinator
     private let ttsCoordinator: TTSCoordinator?
@@ -22,6 +23,9 @@ final class PopupPanelController {
 
     /// The app that was frontmost before we activated ourselves for input mode.
     private var previouslyActiveApp: NSRunningApplication?
+
+    private let fadeInDuration: TimeInterval = 0.10
+    private let fadeOutDuration: TimeInterval = 0.10
 
     init(
         coordinator: TranslationCoordinator,
@@ -31,6 +35,7 @@ final class PopupPanelController {
         self.coordinator = coordinator
         self.ttsCoordinator = ttsCoordinator
         self.settingsController = settingsController
+        super.init()
     }
 
     deinit {
@@ -72,7 +77,7 @@ final class PopupPanelController {
         // Non-activating: don't steal focus from the user's active app.
         // The panel will accept key events (and ⌘1...⌘9 copy shortcuts) once the user clicks
         // into it, since PopupPanel.canBecomeKey is true.
-        panel.orderFront(nil)
+        presentPanel(panel, makeKey: false)
         scheduleResultResize()
 
         startDismissMonitor()
@@ -105,14 +110,14 @@ final class PopupPanelController {
         // Remember the previously active app so we can restore focus after dismissal.
         previouslyActiveApp = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        presentPanel(panel, makeKey: true)
         scheduleResultResize()
         panel.focusSourceInput()
 
         startDismissMonitor()
     }
 
-    func dismiss() {
+    func dismiss(restoreFocus: Bool = true, animated: Bool = true) {
         resizeTask?.cancel()
         resizeTask = nil
         resizeRetryTask?.cancel()
@@ -125,19 +130,49 @@ final class PopupPanelController {
             NotificationCenter.default.removeObserver(observer)
             panelMoveObserver = nil
         }
+        liveResizeStartHeight = nil
         ttsCoordinator?.stop()
-        panel?.contentView = nil
-        panel?.close()
+
+        let closingPanel = panel
         // Recreate panel on next show to ensure a fresh SwiftUI view tree,
         // avoiding stale @Observable state from previous translation sessions.
+        // Detaching `panel` immediately also prevents races if `show*` runs right away.
         panel = nil
+
+        if let closingPanel {
+            closingPanel.delegate = nil
+            closingPanel.onCopyResultShortcut = nil
+            closingPanel.onSwapLanguagesShortcut = nil
+            closingPanel.onOpenSettingsShortcut = nil
+            closingPanel.onCloseShortcut = nil
+
+            let shouldFade = animated
+                && closingPanel.isVisible
+                && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if shouldFade {
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = fadeOutDuration
+                    context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    closingPanel.animator().alphaValue = 0
+                }, completionHandler: {
+                    MainActor.assumeIsolated {
+                        closingPanel.contentView = nil
+                        closingPanel.close()
+                    }
+                })
+            } else {
+                closingPanel.contentView = nil
+                closingPanel.close()
+            }
+        }
+
         resultLayout = PopupResultLayout()
         resizeStability = PopupResizeStability()
         coordinator.dismiss()
         onDismiss?()
 
-        // Restore focus only when MoePeek is still frontmost (user hasn't switched away manually).
-        if let previousApp = previouslyActiveApp, NSRunningApplication.current.isActive {
+        // Restore focus only when requested and MoePeek is still frontmost.
+        if restoreFocus, let previousApp = previouslyActiveApp, NSRunningApplication.current.isActive {
             previousApp.activate()
         }
         previouslyActiveApp = nil
@@ -147,7 +182,92 @@ final class PopupPanelController {
         panel?.isVisible ?? false
     }
 
+    // MARK: - NSWindowDelegate
+
+    nonisolated func windowWillStartLiveResize(_: Notification) {
+        MainActor.assumeIsolated {
+            guard let panel = self.panel else { return }
+            liveResizeStartHeight = panel.frame.height
+            panel.isUserResizing = true
+        }
+    }
+
+    nonisolated func windowDidEndLiveResize(_: Notification) {
+        MainActor.assumeIsolated {
+            guard let panel = self.panel else { return }
+            Defaults[.popupDefaultWidth] = Int(panel.frame.width)
+            if let startHeight = liveResizeStartHeight,
+               abs(panel.frame.height - startHeight) > 8 {
+                Defaults[.popupDefaultHeight] = Int(panel.frame.height)
+                panel.manualResizeGeneration = coordinator.translationGeneration
+            }
+            liveResizeStartHeight = nil
+            panel.isUserResizing = false
+            scheduleResultResize()
+        }
+    }
+
     // MARK: - Private
+
+    private func openSettings() {
+        // Wave 2 will forward `targetScreen` into `settingsController?.showWindow(on: targetScreen)`.
+        _ = panel?.screen
+        previouslyActiveApp = nil
+        panel?.orderOut(nil)
+        settingsController?.showWindow()
+        dismiss(restoreFocus: false, animated: false)
+    }
+
+    private func presentPanel(_ panel: PopupPanel, makeKey: Bool) {
+        let shouldFade = !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldFade {
+            panel.alphaValue = 0
+        } else {
+            panel.alphaValue = 1
+        }
+
+        if makeKey {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFront(nil)
+        }
+
+        if shouldFade {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = fadeInDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func makeRootBackdropView(wrapping hostingView: NSView, size: CGSize) -> NSView {
+        let bounds = NSRect(origin: .zero, size: size)
+        hostingView.frame = bounds
+        hostingView.autoresizingMask = [.width, .height]
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let glassView = NSGlassEffectView(frame: bounds)
+            glassView.style = .regular
+            glassView.cornerRadius = PopupMetrics.panelCornerRadius
+            // AppKit requires embedding solely via `contentView`, never `addSubview`.
+            glassView.contentView = hostingView
+            return glassView
+        }
+        #endif
+
+        let effectView = NSVisualEffectView(frame: bounds)
+        effectView.material = .popover
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = PopupMetrics.panelCornerRadius
+        effectView.layer?.cornerCurve = .continuous
+        effectView.layer?.masksToBounds = true
+        effectView.addSubview(hostingView)
+        return effectView
+    }
 
     @discardableResult
     private func setupPanel() -> CGSize {
@@ -158,8 +278,19 @@ final class PopupPanelController {
 
         if panel == nil {
             let newPanel = PopupPanel(contentRect: NSRect(origin: .zero, size: initialSize))
+            newPanel.delegate = self
             newPanel.onCopyResultShortcut = { [weak self] index in
                 self?.copyResultFromShortcut(atDisplayIndex: index) ?? false
+            }
+            newPanel.onOpenSettingsShortcut = { [weak self] in
+                guard let self else { return false }
+                self.openSettings()
+                return true
+            }
+            newPanel.onCloseShortcut = { [weak self] in
+                guard let self else { return false }
+                self.dismiss()
+                return true
             }
             let contentView = PopupView(
                 coordinator: coordinator,
@@ -167,8 +298,7 @@ final class PopupPanelController {
                     self?.dismiss()
                 },
                 onOpenSettings: { [weak self] in
-                    self?.dismiss()
-                    self?.settingsController?.showWindow()
+                    self?.openSettings()
                 },
                 onResultLayoutChange: { [weak self] layout in
                     self?.resultLayout = layout
@@ -181,7 +311,7 @@ final class PopupPanelController {
             // Prevent NSHostingView from auto-resizing the window on content changes,
             // which causes an infinite constraint update loop during streaming.
             hostingView.sizingOptions = []
-            newPanel.contentView = hostingView
+            newPanel.contentView = makeRootBackdropView(wrapping: hostingView, size: initialSize)
             panel = newPanel
             panelMoveObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didMoveNotification,

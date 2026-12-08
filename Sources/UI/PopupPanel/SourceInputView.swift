@@ -43,20 +43,30 @@ struct SourceInputView: View {
                 .frame(maxHeight: .infinity)
                 .background { InteractiveMarker() }
             } else {
-                SourceTextEditor(
-                    text: $text,
-                    fontSize: CGFloat(fontSize),
-                    fontName: fontName,
-                    onSubmit: onSubmit,
-                    onCopyAndClose: onCopyAndClose,
-                    onSwapLanguages: onSwapLanguages,
-                    onWindowKeyChange: { isKey in
-                        isWindowKey = isKey
-                    },
-                    onContentHeightChange: { editorHeight in
-                        onContentHeightChange?(sourceInputHeight(forEditorHeight: editorHeight))
+                ZStack(alignment: .topLeading) {
+                    SourceTextEditor(
+                        text: $text,
+                        fontSize: CGFloat(fontSize),
+                        fontName: fontName,
+                        onSubmit: onSubmit,
+                        onCopyAndClose: onCopyAndClose,
+                        onSwapLanguages: onSwapLanguages,
+                        onWindowKeyChange: { isKey in
+                            isWindowKey = isKey
+                        },
+                        onContentHeightChange: { editorHeight in
+                            onContentHeightChange?(sourceInputHeight(forEditorHeight: editorHeight))
+                        }
+                    )
+
+                    if text.isEmpty {
+                        Text("Type or paste text to translate…")
+                            .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
                     }
-                )
+                }
                 .frame(maxHeight: .infinity)
                 .background { InteractiveMarker() }
             }
@@ -72,18 +82,20 @@ struct SourceInputView: View {
                             ttsCoordinator.speak(spokenText, language: sourceLanguage)
                         }
                     } label: {
-                        Image(systemName: speaking ? "speaker.wave.3.fill" : "speaker.wave.2")
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
+                        Label(
+                            speaking ? "Stop Speaking" : "Speak Source Text",
+                            systemImage: speaking ? "speaker.wave.3.fill" : "speaker.wave.2"
+                        )
+                        .labelStyle(.iconOnly)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(PopupIconButtonStyle(isActive: speaking))
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("Speak source text")
+                    .help(speaking ? "Stop Speaking" : "Speak Source Text")
                     .background { InteractiveMarker() }
 
                     if sourceLanguage.hasPrefix("en") {
                         Text(ttsAccent.shortLabel)
-                            .font(.popup(name: fontName, size: CGFloat(fontSize - 4)))
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -94,7 +106,7 @@ struct SourceInputView: View {
                         Text("Rich Text").tag(SourceViewMode.rich)
                     }
                     .pickerStyle(.segmented)
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .labelsHidden()
                     .fixedSize()
                     .help("Switch source view")
@@ -104,12 +116,12 @@ struct SourceInputView: View {
                 Spacer()
 
                 Text(shortcutHint)
-                    .font(.popup(name: fontName, size: CGFloat(fontSize - 4)))
-                    .foregroundStyle(.quaternary)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.8)
                     .allowsTightening(true)
-                    .opacity(isWindowKey ? 1 : 0.4)
+                    .opacity(isWindowKey ? 1 : 0.55)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: SwapLanguagesShortcut.didChangeNotification)) { _ in
@@ -126,9 +138,8 @@ struct SourceInputView: View {
     }
 
     private func sourceInputHeight(forEditorHeight editorHeight: CGFloat) -> CGFloat {
-        let hintSize = max(CGFloat(fontSize - 4), 8)
-        let hintHeight = NSFont.popup(name: fontName, size: hintSize).lineHeight
-        return ceil(editorHeight + hintHeight + 8)
+        let controlRowHeight = max(PopupMetrics.iconButtonSize, ceil(NSFont.systemFont(ofSize: 10).lineHeight))
+        return ceil(editorHeight + controlRowHeight + 8)
     }
 }
 
@@ -267,9 +278,16 @@ private final class SubmitAwareTextView: NSTextView {
     var onWindowKeyChange: ((Bool) -> Void)?
     private var displayFont: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
 
+    private static let editorParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        return style
+    }()
+
     func applyDisplayAttributes(font: NSFont) {
         displayFont = font
         self.font = displayFont
+        defaultParagraphStyle = Self.editorParagraphStyle
         textColor = .labelColor
         insertionPointColor = .labelColor
         typingAttributes = mergedTypingAttributes()
@@ -385,6 +403,7 @@ private final class SubmitAwareTextView: NSTextView {
         var attributes = typingAttributes
         attributes[.font] = displayFont
         attributes[.foregroundColor] = NSColor.labelColor
+        attributes[.paragraphStyle] = Self.editorParagraphStyle
         return attributes
     }
 
@@ -397,6 +416,7 @@ private final class SubmitAwareTextView: NSTextView {
                 [
                     .font: displayFont,
                     .foregroundColor: NSColor.labelColor,
+                    .paragraphStyle: Self.editorParagraphStyle,
                 ],
                 range: range
             )

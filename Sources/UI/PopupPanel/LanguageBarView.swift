@@ -1,4 +1,5 @@
 import Defaults
+import KeyboardShortcuts
 import SwiftUI
 
 /// Language selection bar with source picker + swap + target picker.
@@ -8,37 +9,39 @@ struct LanguageBarView: View {
     var detectionConfidence: Double?
     @Binding var targetLanguage: String
     let onSwap: () -> Void
-    @Default(.popupFontSize) private var fontSize
     @Default(.favoriteTargetLanguages) private var favoriteTargetLanguages
+    @State private var swapShortcut = SwapLanguagesShortcut.current
 
-    private var pickerControlSize: ControlSize {
-        if fontSize <= 12 { .small }
-        else if fontSize <= 16 { .regular }
-        else { .large }
+    private var swapHelpText: String {
+        if let swap = swapShortcut {
+            return String(localized: "Swap Languages (\(swap.description))")
+        }
+        return String(localized: "Swap Languages")
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             // Source language picker
-            Picker("", selection: $sourceLanguage) {
+            Picker("Source Language", selection: $sourceLanguage) {
                 Text(autoDetectDisplayName).tag("auto")
                 ForEach(SupportedLanguages.all, id: \.code) { code, name in
                     Text(name).tag(code)
                 }
             }
             .labelsHidden()
-            .controlSize(pickerControlSize)
+            .controlSize(.small)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(action: onSwap) {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: CGFloat(fontSize - 2)))
+                Label("Swap Languages", systemImage: "arrow.left.arrow.right")
+                    .labelStyle(.iconOnly)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PopupIconButtonStyle())
+            .help(swapHelpText)
+            .background { InteractiveMarker() }
 
             // Target language picker
-            Picker("", selection: $targetLanguage) {
+            Picker("Target Language", selection: $targetLanguage) {
                 ForEach(
                     SupportedLanguages.targetPickerCodes(
                         favoriteTargetLanguages,
@@ -50,12 +53,14 @@ struct LanguageBarView: View {
                 }
             }
             .labelsHidden()
-            .controlSize(pickerControlSize)
+            .controlSize(.small)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 4)
         .padding(.vertical, 2)
         .background { InteractiveMarker() }
+        .onReceive(NotificationCenter.default.publisher(for: SwapLanguagesShortcut.didChangeNotification)) { _ in
+            swapShortcut = SwapLanguagesShortcut.current
+        }
     }
 
     /// Shows a "?" when confidence is above the detection threshold (so a language is returned)
@@ -68,7 +73,7 @@ struct LanguageBarView: View {
         if sourceLanguage == "auto", let lang = detectedLanguage {
             let name = Locale.current.localizedString(forIdentifier: lang) ?? lang
             if let conf = detectionConfidence, conf < uncertainDisplayThreshold {
-                return "\(String(localized: "Auto Detect")) (\(name) ?)"
+                return "\(String(localized: "Auto Detect")) (\(name)?)"
             }
             return "\(String(localized: "Auto Detect")) (\(name))"
         }

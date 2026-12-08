@@ -21,14 +21,20 @@ struct PopupView: View {
     var onResultLayoutChange: ((PopupResultLayout) -> Void)?
     @Default(.popupFontSize) private var fontSize
     @Default(.popupFontName) private var fontName
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let inputMinHeight: CGFloat = 36
-    private let contentHorizontalPadding: CGFloat = 14
+    private let inputMinHeight: CGFloat = 40
+    private let contentHorizontalPadding: CGFloat = PopupMetrics.contentHorizontalPadding
+    private let scrollBottomMargin: CGFloat = 14
 
     private var inputSixLineHeight: CGFloat {
         let editorLineHeight = NSFont.popup(name: fontName, size: CGFloat(fontSize)).lineHeight
-        let hintLineHeight = NSFont.popup(name: fontName, size: max(CGFloat(fontSize - 4), 8)).lineHeight
-        return ceil(editorLineHeight * 6 + hintLineHeight + 8)
+        let controlRowHeight: CGFloat = 24
+        let lineSpacingTotal: CGFloat = 3 * 5
+        return ceil(editorLineHeight * 6 + lineSpacingTotal + controlRowHeight + 8)
     }
 
     private var maxInputHeight: CGFloat {
@@ -38,8 +44,33 @@ struct PopupView: View {
         return max(inputMinHeight, min(inputSixLineHeight, availableHeight))
     }
 
+    private var panelShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: PopupMetrics.panelCornerRadius, style: .continuous)
+    }
+
+    private var usesNativeLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !reduceTransparency {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    private var panelBorderColor: Color {
+        if colorSchemeContrast == .increased {
+            return Color.primary.opacity(0.38)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09)
+    }
+
+    private var panelBorderWidth: CGFloat {
+        if colorSchemeContrast == .increased { return 1 }
+        return colorScheme == .dark ? 0.75 : 0.5
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let base = VStack(alignment: .leading, spacing: 0) {
             switch coordinator.phase {
             case .idle:
                 EmptyView()
@@ -49,6 +80,11 @@ struct PopupView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if reduceTransparency {
+                Color(nsColor: .windowBackgroundColor)
+            }
+        }
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -69,8 +105,14 @@ struct PopupView: View {
                 onResizeEnd: reportResultLayout
             )
         }
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(panelShape)
+        .overlay {
+            if !usesNativeLiquidGlass || colorSchemeContrast == .increased {
+                panelShape
+                    .strokeBorder(panelBorderColor, lineWidth: panelBorderWidth)
+                    .allowsHitTesting(false)
+            }
+        }
         .onChange(of: coordinator.sourceText) { _, newValue in
             editableText = newValue
             if Defaults[.ttsAutoPlaySource],
@@ -109,18 +151,31 @@ struct PopupView: View {
         .onChange(of: coordinator.providerStates) { _, newStates in
             handleAutoPlay(states: newStates)
         }
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            base.containerShape(.rect(cornerRadius: PopupMetrics.panelCornerRadius, style: .continuous))
+        } else {
+            base
+        }
+        #else
+        base
+        #endif
     }
 
     private var pinButton: some View {
         Button {
             coordinator.isPinned.toggle()
         } label: {
-            Image(systemName: coordinator.isPinned ? "pin.fill" : "pin")
-                .font(.system(size: CGFloat(fontSize - 2)))
-                .foregroundStyle(coordinator.isPinned ? Color.accentColor : Color.secondary)
+            Label(
+                coordinator.isPinned ? "Unpin Popup" : "Pin Popup",
+                systemImage: coordinator.isPinned ? "pin.fill" : "pin"
+            )
+            .labelStyle(.iconOnly)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PopupIconButtonStyle(isActive: coordinator.isPinned))
         .help(coordinator.isPinned ? "Unpin Popup" : "Pin Popup")
+        .accessibilityValue(coordinator.isPinned ? "Pinned" : "Unpinned")
         .background { InteractiveMarker() }
     }
 
@@ -131,12 +186,7 @@ struct PopupView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Global error (no providers, permissions, etc.)
             if let message = coordinator.globalError {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.red)
-                }
-                .padding(.horizontal, contentHorizontalPadding)
-                .padding(.vertical, contentHorizontalPadding)
+                globalErrorView(message: message)
             } else {
                 // Source input
                 SourceInputView(
@@ -169,7 +219,7 @@ struct PopupView: View {
                     onDragEnd: { Defaults[.popupInputHeight] = Int(inputHeight) }
                 )
 
-                // Language bar + settings + pin
+                // Language bar + divider + settings + pin
                 HStack(spacing: 4) {
                     LanguageBarView(
                         sourceLanguage: $sourceLang,
@@ -181,15 +231,18 @@ struct PopupView: View {
                         }
                     )
 
+                    Divider()
+                        .frame(height: 14)
+                        .padding(.horizontal, 2)
+
                     Button {
                         onOpenSettings?()
                     } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: CGFloat(fontSize - 2)))
-                            .foregroundStyle(.secondary)
+                        Label("Open Settings…", systemImage: "gearshape")
+                            .labelStyle(.iconOnly)
                     }
-                    .buttonStyle(.plain)
-                    .help("Open Settings")
+                    .buttonStyle(PopupIconButtonStyle())
+                    .help("Open Settings… (⌘,)")
                     .background { InteractiveMarker() }
 
                     pinButton
@@ -217,7 +270,7 @@ struct PopupView: View {
                 // Provider results
                 ScrollView {
                     VStack(spacing: 6) {
-                        ForEach(coordinator.activeSlots, id: \.id) { provider in
+                        ForEach(Array(coordinator.activeSlots.enumerated()), id: \.element.id) { index, provider in
                             if let state = coordinator.providerStates[provider.id] {
                                 ProviderResultCard(
                                     provider: provider,
@@ -227,6 +280,7 @@ struct PopupView: View {
                                     isExpanded: expandedBinding(for: provider.id),
                                     isCopyFeedbackActive: coordinator.copiedProviderID == provider.id,
                                     copyFeedbackGeneration: coordinator.copyFeedbackGeneration,
+                                    displayIndex: index,
                                     onCopy: {
                                         coordinator.copyResult(forProviderID: provider.id)
                                     },
@@ -242,17 +296,18 @@ struct PopupView: View {
                         }
                     }
                     .padding(.horizontal, contentHorizontalPadding)
-                    .padding(.vertical, 6)
+                    .padding(.top, 6)
                     .background {
                         GeometryReader { geometry in
                             Color.clear
                                 .preference(
                                     key: PopupResultLayoutPreferenceKey.self,
-                                    value: PopupResultLayout(contentHeight: geometry.size.height)
+                                    value: PopupResultLayout(contentHeight: geometry.size.height + scrollBottomMargin)
                                 )
                         }
                     }
                 }
+                .contentMargins(.bottom, scrollBottomMargin, for: .scrollContent)
                 .background {
                     GeometryReader { geometry in
                         Color.clear
@@ -264,7 +319,88 @@ struct PopupView: View {
                 }
             }
         }
-        .padding(.bottom, contentHorizontalPadding)
+    }
+
+    @ViewBuilder
+    private func globalErrorView(message: String) -> some View {
+        let action = globalErrorAction(for: message)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.body)
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button {
+                    onDismiss?()
+                } label: {
+                    Label("Close", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(PopupIconButtonStyle())
+                .help("Close (Esc)")
+                .background { InteractiveMarker() }
+            }
+
+            if let action {
+                HStack {
+                    Spacer()
+                    Button(action.title) {
+                        action.handler()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .background { InteractiveMarker() }
+                }
+            }
+        }
+        .padding(contentHorizontalPadding)
+    }
+
+    private struct GlobalErrorAction {
+        let title: LocalizedStringKey
+        let handler: () -> Void
+    }
+
+    private func globalErrorAction(for message: String) -> GlobalErrorAction? {
+        let accessibilityMessages: Set<String> = [
+            String(localized: "Accessibility permission not granted. Open Settings to enable it."),
+            String(localized: "Accessibility permission not granted. Open System Settings… to enable it."),
+        ]
+        let screenRecordingMessages: Set<String> = [
+            String(localized: "Screen recording permission not granted. Open Settings to enable it."),
+            String(localized: "Screen recording permission not granted. Open System Settings… to enable it."),
+        ]
+        let noProvidersMsg = String(localized: "No providers enabled. Enable at least one in Settings.")
+
+        if accessibilityMessages.contains(message) {
+            return GlobalErrorAction(title: "Open System Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+                onDismiss?()
+            }
+        }
+        if screenRecordingMessages.contains(message) {
+            return GlobalErrorAction(title: "Open System Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+                onDismiss?()
+            }
+        }
+        if message == noProvidersMsg {
+            return GlobalErrorAction(title: "Open Settings…") {
+                onOpenSettings?()
+            }
+        }
+        return nil
     }
 
     // MARK: - Helpers
@@ -376,8 +512,18 @@ private struct ResizeGripView: View {
     let translationGeneration: Int
     let onResizeEnd: () -> Void
     @Environment(\.popupPanel) private var panel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragStartMouse: NSPoint?
     @State private var dragStartFrame: NSRect?
+    @State private var isHovering = false
+
+    private var resizeCursor: NSCursor {
+        .frameResize(position: .bottomRight, directions: .all)
+    }
+
+    private var isActive: Bool {
+        isHovering || dragStartMouse != nil
+    }
 
     var body: some View {
         Canvas { context, size in
@@ -393,11 +539,13 @@ private struct ResizeGripView: View {
                 var path = Path()
                 path.move(to: start)
                 path.addLine(to: end)
-                context.stroke(path, with: .color(.secondary.opacity(0.4)), lineWidth: lineWidth)
+                context.stroke(path, with: .color(.secondary.opacity(0.65)), lineWidth: lineWidth)
             }
         }
         .frame(width: 12, height: 12)
-        .padding(4)
+        .opacity(isActive ? 1 : 0.001)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: isActive)
+        .padding(5)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 1)
@@ -441,18 +589,16 @@ private struct ResizeGripView: View {
                 }
         )
         .onDisappear { panel?.isUserResizing = false }
-        .onHover { hovering in
-            if hovering {
-                if #available(macOS 15.0, *) {
-                    NSCursor.frameResize(position: .bottomRight, directions: .all).set()
-                } else {
-                    NSCursor.crosshair.set()
+        .background {
+            ZStack {
+                InteractiveMarker()
+                CursorRectView(cursor: resizeCursor)
+                NonActivatingHoverTracking { hovering in
+                    isHovering = hovering
                 }
-            } else {
-                NSCursor.arrow.set()
             }
         }
-        .background { InteractiveMarker() }
+        .accessibilityHidden(true)
     }
 }
 
@@ -467,50 +613,207 @@ private struct DraggableDividerView: View {
     let horizontalPadding: CGFloat
     let onDragEnd: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragStartMouse: CGFloat?
     @State private var dragStartHeight: CGFloat?
     @State private var isHovering = false
 
-    var body: some View {
-        Divider()
-            .padding(.horizontal, horizontalPadding)
-            .frame(height: 8)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { _ in
-                        let mouseY = NSEvent.mouseLocation.y
-                        if dragStartMouse == nil {
-                            dragStartMouse = mouseY
-                            dragStartHeight = inputHeight
-                        }
-                        guard let startY = dragStartMouse, let startH = dragStartHeight else { return }
-                        // Screen Y points up; dragging down decreases mouseY but should increase inputHeight
-                        let delta = startY - mouseY
-                        let newHeight = startH + delta
-                        inputHeight = min(max(newHeight, minHeight), maxHeight)
-                    }
-                    .onEnded { _ in
-                        dragStartMouse = nil
-                        dragStartHeight = nil
-                        onDragEnd()
-                    }
-            )
-            .onHover { hovering in
-                isHovering = hovering
-                if hovering {
-                    NSCursor.resizeUpDown.push()
-                } else {
-                    NSCursor.pop()
-                }
-            }
-            .onDisappear {
-                if isHovering {
-                    NSCursor.pop()
-                }
-            }
-            .background { InteractiveMarker() }
+    private var isActive: Bool {
+        isHovering || dragStartMouse != nil
     }
+
+    var body: some View {
+        ZStack {
+            Divider()
+                .opacity(isActive ? 0.9 : 1)
+                .padding(.horizontal, horizontalPadding)
+
+            Capsule()
+                .fill(Color.secondary.opacity(isActive ? 0.55 : 0))
+                .frame(width: 28, height: 3)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: isActive)
+        }
+        .frame(height: 10)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { _ in
+                    let mouseY = NSEvent.mouseLocation.y
+                    if dragStartMouse == nil {
+                        dragStartMouse = mouseY
+                        dragStartHeight = inputHeight
+                    }
+                    guard let startY = dragStartMouse, let startH = dragStartHeight else { return }
+                    // Screen Y points up; dragging down decreases mouseY but should increase inputHeight
+                    let delta = startY - mouseY
+                    let newHeight = startH + delta
+                    inputHeight = min(max(newHeight, minHeight), maxHeight)
+                }
+                .onEnded { _ in
+                    dragStartMouse = nil
+                    dragStartHeight = nil
+                    onDragEnd()
+                }
+        )
+        .background {
+            ZStack {
+                InteractiveMarker()
+                CursorRectView(cursor: .resizeUpDown)
+                NonActivatingHoverTracking { hovering in
+                    isHovering = hovering
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Icon Button Style & Non-Activating Hover Tracking
+
+/// Toolbar-style icon button with ≥24×24pt hit target, continuous rounded hover/press plate,
+/// and reliable hover detection inside non-activating panels.
+struct PopupIconButtonStyle: ButtonStyle {
+    var isActive: Bool = false
+    var size: CGFloat = PopupMetrics.iconButtonSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        PopupIconButtonBody(
+            configuration: configuration,
+            isActive: isActive,
+            size: size
+        )
+    }
+}
+
+private struct PopupIconButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let isActive: Bool
+    let size: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    private var fillColor: Color {
+        guard isEnabled else { return .clear }
+        if configuration.isPressed {
+            return Color.primary.opacity(0.14)
+        }
+        if isHovered {
+            return Color.primary.opacity(0.08)
+        }
+        if isActive {
+            return Color.accentColor.opacity(0.12)
+        }
+        return .clear
+    }
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            .opacity(isEnabled ? 1 : 0.35)
+            .frame(minWidth: size, minHeight: size)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(fillColor)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.94 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+            .background {
+                NonActivatingHoverTracking { hovering in
+                    isHovered = hovering
+                }
+            }
+    }
+}
+
+/// Tracks hover state reliably even when the hosting `NSPanel` is non-activating and not key.
+struct NonActivatingHoverTracking: NSViewRepresentable {
+    let onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> HoverTrackingNSView {
+        let view = HoverTrackingNSView()
+        view.onHoverChange = onHoverChange
+        return view
+    }
+
+    func updateNSView(_ nsView: HoverTrackingNSView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+    }
+}
+
+final class HoverTrackingNSView: NSView {
+    var onHoverChange: ((Bool) -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverChange?(false)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            onHoverChange?(false)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Registers an AppKit cursor rect without mutating the global `NSCursor` stack.
+struct CursorRectView: NSViewRepresentable {
+    let cursor: NSCursor
+
+    func makeNSView(context: Context) -> CursorRectNSView {
+        CursorRectNSView(cursor: cursor)
+    }
+
+    func updateNSView(_ nsView: CursorRectNSView, context: Context) {
+        if nsView.cursor !== cursor {
+            nsView.cursor = cursor
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+    }
+}
+
+final class CursorRectNSView: NSView {
+    var cursor: NSCursor
+
+    init(cursor: NSCursor) {
+        self.cursor = cursor
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: cursor)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 // MARK: - Interactive Marker

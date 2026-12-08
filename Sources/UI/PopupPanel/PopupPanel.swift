@@ -18,11 +18,32 @@ enum PopupPanelViewIdentifier {
     static let sourceInputTextView = "SourceInputTextView"
 }
 
+enum PopupMetrics {
+    /// Outer panel continuous corner radius (macOS 15: 14pt; macOS 26 Tahoe: 16pt concentric).
+    static var panelCornerRadius: CGFloat {
+        if #available(macOS 26.0, *) { return 16 }
+        return 14
+    }
+
+    /// Horizontal content inset inside the panel; paired with cardCornerRadius for concentric corners.
+    static let contentHorizontalPadding: CGFloat = 12
+    /// Inner card corner radius (`panelCornerRadius ≈ cardCornerRadius + inset` on macOS 15).
+    static let cardCornerRadius: CGFloat = 8
+    /// Inline image attachment corner radius.
+    static let imageCornerRadius: CGFloat = 6
+    /// Minimum interactive hit-target size for toolbar/auxiliary icon buttons.
+    static let iconButtonSize: CGFloat = 24
+    /// Minimum readable font size for secondary labels inside the popup.
+    static let minimumReadableFontSize: CGFloat = 10
+}
+
 /// A floating, non-activating panel for showing translation results near the cursor.
 final class PopupPanel: NSPanel {
     let reasoningPopoverWindows = NSHashTable<NSWindow>.weakObjects()
     var onCopyResultShortcut: ((Int) -> Bool)?
     var onSwapLanguagesShortcut: ((NSEvent) -> Bool)?
+    var onOpenSettingsShortcut: (() -> Bool)?
+    var onCloseShortcut: (() -> Bool)?
 
     /// Set when `focusSourceInput()` is called before the source text view has been mounted.
     /// `SubmitAwareTextView.viewDidMoveToWindow` consumes this flag once the view attaches.
@@ -46,6 +67,7 @@ final class PopupPanel: NSPanel {
         level = .floating
         isOpaque = false
         backgroundColor = .clear
+        hasShadow = true
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -53,11 +75,6 @@ final class PopupPanel: NSPanel {
         isReleasedWhenClosed = false
         minSize = CGSize(width: 280, height: 200)
         maxSize = CGSize(width: 800, height: 800)
-
-        // Rounded corners
-        contentView?.wantsLayer = true
-        contentView?.layer?.cornerRadius = 12
-        contentView?.layer?.masksToBounds = true
     }
 
     // Allow becoming key window so users can select/copy text within the panel.
@@ -91,18 +108,29 @@ final class PopupPanel: NSPanel {
 
     // MARK: - Selective Window Dragging
 
-    /// Intercepts left-mouse-down on non-interactive areas to start a window drag,
-    /// while letting interactive controls (text views, buttons, gesture views) handle events normally.
+    /// Intercepts panel-scoped shortcuts and left-mouse-down on non-interactive areas to start
+    /// a window drag, while letting interactive controls (text views, buttons, gesture views)
+    /// handle events normally.
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown,
-           onSwapLanguagesShortcut?(event) == true {
-            return
-        }
+        if event.type == .keyDown, !isFirstResponderComposingText {
+            if isOpenSettingsShortcut(event),
+               onOpenSettingsShortcut?() == true {
+                return
+            }
 
-        if event.type == .keyDown,
-           let resultIndex = copyResultShortcutIndex(for: event),
-           onCopyResultShortcut?(resultIndex) == true {
-            return
+            if isCloseShortcut(event),
+               onCloseShortcut?() == true {
+                return
+            }
+
+            if onSwapLanguagesShortcut?(event) == true {
+                return
+            }
+
+            if let resultIndex = copyResultShortcutIndex(for: event),
+               onCopyResultShortcut?(resultIndex) == true {
+                return
+            }
         }
 
         if event.type == .leftMouseDown {
@@ -116,6 +144,24 @@ final class PopupPanel: NSPanel {
             if !isKeyWindow { makeKey() }
         }
         super.sendEvent(event)
+    }
+
+    private var isFirstResponderComposingText: Bool {
+        (firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
+    private func isOpenSettingsShortcut(_ event: NSEvent) -> Bool {
+        guard !event.isARepeat else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags == .command else { return false }
+        return event.charactersIgnoringModifiers == "," || event.keyCode == 43
+    }
+
+    private func isCloseShortcut(_ event: NSEvent) -> Bool {
+        guard !event.isARepeat else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags == .command else { return false }
+        return event.charactersIgnoringModifiers?.lowercased() == "w"
     }
 
     private func copyResultShortcutIndex(for event: NSEvent) -> Int? {
@@ -155,6 +201,15 @@ final class PopupPanel: NSPanel {
             let rect = marker.convert(marker.bounds, to: nil)
             if rect.contains(point) { return true }
         }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           let glassView = view as? NSGlassEffectView,
+           let embedded = glassView.contentView,
+           !view.subviews.contains(where: { $0 === embedded }),
+           hasInteractiveMarker(in: embedded, containing: point) {
+            return true
+        }
+        #endif
         for subview in view.subviews {
             if hasInteractiveMarker(in: subview, containing: point) { return true }
         }
@@ -166,6 +221,16 @@ final class PopupPanel: NSPanel {
            let textView = view as? NSTextView {
             return textView
         }
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *),
+           let glassView = view as? NSGlassEffectView,
+           let embedded = glassView.contentView,
+           !view.subviews.contains(where: { $0 === embedded }),
+           let textView = findSourceInputTextView(in: embedded) {
+            return textView
+        }
+        #endif
 
         for subview in view.subviews {
             if let textView = findSourceInputTextView(in: subview) {

@@ -17,8 +17,10 @@ final class TriggerIconPanel: NSPanel {
         level = .floating
         isOpaque = false
         backgroundColor = .clear
+        hasShadow = true
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
+        animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     }
 

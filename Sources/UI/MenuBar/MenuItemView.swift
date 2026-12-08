@@ -12,105 +12,104 @@ struct MenuItemView: View {
     }
 
     var body: some View {
-        Text("MoePeek \(appVersion)")
-            .font(.headline)
+        Section("MoePeek \(appVersion)") {
+            Button {
+                appDelegate.performSmartTranslation()
+            } label: {
+                Label("Smart Translation", systemImage: "wand.and.stars")
+            }
+            .globalKeyboardShortcut(.smartTranslation)
 
-        Divider()
+            Button {
+                guard let coordinator = appDelegate.coordinator,
+                      let panelController = appDelegate.panelController else { return }
+                appDelegate.cancelSmartTranslation()
+                coordinator.prepareInputMode()
+                panelController.showAtScreenCenter()
+            } label: {
+                Label("Manual Translation", systemImage: "keyboard")
+            }
+            .globalKeyboardShortcut(.inputTranslation)
 
-        Button {
-            appDelegate.performSmartTranslation()
-        } label: {
-            Label("Smart Translation", systemImage: "wand.and.stars")
-        }
-        .globalKeyboardShortcut(.smartTranslation)
+            Button {
+                guard let coordinator = appDelegate.coordinator,
+                      let panelController = appDelegate.panelController else { return }
+                appDelegate.cancelSmartTranslation()
+                Task {
+                    let outcome = await coordinator.ocrAndTranslate()
+                    if outcome.shouldPresent {
+                        panelController.showAtCursor()
+                    }
+                }
+            } label: {
+                Label("Screenshot OCR", systemImage: "text.viewfinder")
+            }
+            .globalKeyboardShortcut(.ocrScreenshot)
 
-        Button {
-            guard let coordinator = appDelegate.coordinator,
-                  let panelController = appDelegate.panelController else { return }
-            appDelegate.cancelSmartTranslation()
-            coordinator.prepareInputMode()
-            panelController.showAtScreenCenter()
-        } label: {
-            Label("Manual Translation", systemImage: "keyboard")
-        }
-        .globalKeyboardShortcut(.inputTranslation)
+            Button {
+                appDelegate.performSilentOCR()
+            } label: {
+                Label("Silent OCR", systemImage: "doc.text.viewfinder")
+            }
+            .globalKeyboardShortcut(.silentOCR)
 
-        Button {
-            guard let coordinator = appDelegate.coordinator,
-                  let panelController = appDelegate.panelController else { return }
-            appDelegate.cancelSmartTranslation()
-            Task {
-                let outcome = await coordinator.ocrAndTranslate()
-                if outcome.shouldPresent {
+            Button {
+                guard let coordinator = appDelegate.coordinator,
+                      let panelController = appDelegate.panelController else { return }
+                Task { @MainActor in
+                    await appDelegate.cancelSmartTranslationAndWait()
+                    let outcome = await coordinator.translateSelection()
+                    if outcome.shouldPresent {
+                        panelController.showAtCursor()
+                    }
+                }
+            } label: {
+                Label("Selection Translation", systemImage: "text.cursor")
+            }
+            .globalKeyboardShortcut(.translateSelection)
+
+            Button {
+                guard let coordinator = appDelegate.coordinator,
+                      let panelController = appDelegate.panelController else { return }
+                Task { @MainActor in
+                    await appDelegate.cancelSmartTranslationAndWait()
+                    await coordinator.translateClipboard()
                     panelController.showAtCursor()
                 }
+            } label: {
+                Label("Clipboard Translation", systemImage: "doc.on.clipboard")
             }
-        } label: {
-            Label("Screenshot OCR", systemImage: "text.viewfinder")
+            .globalKeyboardShortcut(.clipboardTranslation)
         }
-        .globalKeyboardShortcut(.ocrScreenshot)
-
-        Button {
-            appDelegate.performSilentOCR()
-        } label: {
-            Label("Silent OCR", systemImage: "doc.text.viewfinder")
-        }
-        .globalKeyboardShortcut(.silentOCR)
-
-        Button {
-            guard let coordinator = appDelegate.coordinator,
-                  let panelController = appDelegate.panelController else { return }
-            Task { @MainActor in
-                await appDelegate.cancelSmartTranslationAndWait()
-                let outcome = await coordinator.translateSelection()
-                if outcome.shouldPresent {
-                    panelController.showAtCursor()
-                }
-            }
-        } label: {
-            Label("Selection Translation", systemImage: "text.cursor")
-        }
-        .globalKeyboardShortcut(.translateSelection)
-
-        Button {
-            guard let coordinator = appDelegate.coordinator,
-                  let panelController = appDelegate.panelController else { return }
-            Task { @MainActor in
-                await appDelegate.cancelSmartTranslationAndWait()
-                await coordinator.translateClipboard()
-                panelController.showAtCursor()
-            }
-        } label: {
-            Label("Clipboard Translation", systemImage: "doc.on.clipboard")
-        }
-        .globalKeyboardShortcut(.clipboardTranslation)
 
         Divider()
 
         Button {
             appDelegate.onboardingController.showWindow()
         } label: {
-            Label("Onboarding Guide...", systemImage: "questionmark.circle")
+            Label("Onboarding Guide…", systemImage: "questionmark.circle")
         }
 
         Button {
             appDelegate.updaterController.checkForUpdates()
         } label: {
-            Label("Check for Updates...", systemImage: "arrow.triangle.2.circlepath")
+            Label("Check for Updates…", systemImage: "arrow.triangle.2.circlepath")
         }
         .disabled(!appDelegate.updaterController.canCheckForUpdates)
 
         Button {
             appDelegate.settingsController.showWindow()
         } label: {
-            Label("Settings...", systemImage: "gearshape")
+            Label("Settings…", systemImage: "gearshape")
         }
         .keyboardShortcut(",")
 
         Divider()
 
-        Button("Quit MoePeek") {
+        Button {
             NSApplication.shared.terminate(nil)
+        } label: {
+            Label("Quit MoePeek", systemImage: "power")
         }
         .keyboardShortcut("q")
     }

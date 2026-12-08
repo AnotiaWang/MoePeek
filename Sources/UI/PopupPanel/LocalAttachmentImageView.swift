@@ -8,6 +8,10 @@ struct LocalAttachmentImageView: View {
     let label: String
     @State private var decoded: DecodedImage?
 
+    private var imageShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: PopupMetrics.imageCornerRadius, style: .continuous)
+    }
+
     var body: some View {
         Group {
             if let decoded {
@@ -15,10 +19,15 @@ struct LocalAttachmentImageView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: CGFloat(decoded.cgImage.width), maxHeight: 320, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .clipShape(imageShape)
+                    .overlay(
+                        imageShape
+                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
+                            .allowsHitTesting(false)
+                    )
             } else {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.primary.opacity(0.05))
+                imageShape
+                    .fill(Color(nsColor: .quaternarySystemFill))
                     .frame(width: 120, height: 60)
                     .overlay(ProgressView().controlSize(.small))
             }

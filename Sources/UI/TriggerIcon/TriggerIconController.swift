@@ -3,7 +3,7 @@ import Defaults
 
 // MARK: - TriggerTrackingView
 
-/// A circular icon view with mouse tracking for hover and click detection.
+/// A circular icon view with mouse tracking for hover/press feedback and VoiceOver button semantics.
 @MainActor
 final class TriggerTrackingView: NSView {
     var onMouseEntered: (() -> Void)?
@@ -11,6 +11,8 @@ final class TriggerTrackingView: NSView {
     var onMouseDown: (() -> Void)?
 
     private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var isPressed = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -27,7 +29,7 @@ final class TriggerTrackingView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways],
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -35,48 +37,141 @@ final class TriggerTrackingView: NSView {
         trackingArea = area
     }
 
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let rect = bounds.insetBy(dx: 1, dy: 1)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+            let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            let strokeWidth: CGFloat = increaseContrast ? 1.0 : 0.5
+            let inset = strokeWidth / 2 + 0.5
+            let rect = bounds.insetBy(dx: inset, dy: inset)
 
-        // Circle background
-        ctx.setFillColor(NSColor.controlBackgroundColor.cgColor)
-        ctx.fillEllipse(in: rect)
+            // Fallback opaque circle when Reduce Transparency is enabled.
+            if reduceTransparency {
+                ctx.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                ctx.fillEllipse(in: rect)
+            }
 
-        // Border
-        ctx.setStrokeColor(NSColor.separatorColor.cgColor)
-        ctx.setLineWidth(0.5)
-        ctx.strokeEllipse(in: rect)
+            // Interactive hover / press highlight overlay.
+            if isPressed {
+                ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.14).cgColor)
+                ctx.fillEllipse(in: rect)
+            } else if isHovered {
+                ctx.setFillColor(NSColor.labelColor.withAlphaComponent(0.08).cgColor)
+                ctx.fillEllipse(in: rect)
+            }
 
-        // SF Symbol icon
-        let sizeConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        let colorConfig = NSImage.SymbolConfiguration(hierarchicalColor: .labelColor)
-        if let image = NSImage(systemSymbolName: "character.bubble", accessibilityDescription: "Translate")?
-            .withSymbolConfiguration(sizeConfig.applying(colorConfig))
-        {
-            let imageSize = image.size
-            let imageRect = NSRect(
-                x: (bounds.width - imageSize.width) / 2,
-                y: (bounds.height - imageSize.height) / 2,
-                width: imageSize.width,
-                height: imageSize.height
-            )
-            image.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            // Adaptive hairline border (or high-contrast ring).
+            let usesNativeGlass: Bool = {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *), !reduceTransparency {
+                    return true
+                }
+                #endif
+                return false
+            }()
+
+            if !usesNativeGlass || increaseContrast {
+                let borderColor: NSColor
+                if increaseContrast {
+                    borderColor = NSColor.labelColor.withAlphaComponent(0.42)
+                } else if effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                    borderColor = NSColor.white.withAlphaComponent(0.18)
+                } else {
+                    borderColor = NSColor.black.withAlphaComponent(0.12)
+                }
+                ctx.setStrokeColor(borderColor.cgColor)
+                ctx.setLineWidth(strokeWidth)
+                ctx.strokeEllipse(in: rect)
+            }
+
+            // SF Symbol icon
+            let sizeConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            let symbolColor: NSColor = isHovered ? .controlAccentColor : .labelColor
+            let colorConfig = NSImage.SymbolConfiguration(hierarchicalColor: symbolColor)
+            if let image = NSImage(
+                systemSymbolName: "character.bubble",
+                accessibilityDescription: String(localized: "Translate Selection")
+            )?.withSymbolConfiguration(sizeConfig.applying(colorConfig)) {
+                let imageSize = image.size
+                let imageRect = NSRect(
+                    x: (bounds.width - imageSize.width) / 2,
+                    y: (bounds.height - imageSize.height) / 2,
+                    width: imageSize.width,
+                    height: imageSize.height
+                )
+                image.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            }
         }
     }
 
     override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateInteractionVisuals()
         onMouseEntered?()
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
+        updateInteractionVisuals()
         onMouseExited?()
     }
 
     override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        updateInteractionVisuals()
         onMouseDown?()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        isPressed = false
+        updateInteractionVisuals()
+    }
+
+    private func updateInteractionVisuals() {
+        needsDisplay = true
+        guard let layer else { return }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            layer.transform = CATransform3DIdentity
+            return
+        }
+        let scale: CGFloat = isPressed ? 0.94 : (isHovered ? 1.05 : 1.0)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        var transform = CATransform3DMakeTranslation(center.x, center.y, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -center.x, -center.y, 0)
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.12)
+        layer.transform = transform
+        CATransaction.commit()
+    }
+
+    // MARK: - NSAccessibilityButton
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+
+    override func accessibilityLabel() -> String? {
+        String(localized: "Translate Selection")
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onMouseDown?()
+        return true
     }
 }
 
@@ -103,7 +198,9 @@ final class TriggerIconController {
         currentText = text
 
         let panel = TriggerIconPanel()
-        let trackingView = TriggerTrackingView(frame: NSRect(x: 0, y: 0, width: TriggerIconPanel.size, height: TriggerIconPanel.size))
+        let size = TriggerIconPanel.size
+        let frame = NSRect(x: 0, y: 0, width: size, height: size)
+        let trackingView = TriggerTrackingView(frame: frame)
 
         let activationMode = Defaults[.triggerActivationMode]
 
@@ -132,31 +229,27 @@ final class TriggerIconController {
             self?.triggerTranslation()
         }
 
-        panel.contentView = trackingView
+        panel.contentView = makeBackdropView(wrapping: trackingView, frame: frame)
 
-        // Position: offset to the right and below the cursor
-        let offset: CGFloat = 8
-        let size = TriggerIconPanel.size
-        var x = point.x + offset
-        var y = point.y - offset - size
+        // Position: offset to the right and below the cursor, flipping inside visible bounds.
+        let origin = Self.panelOrigin(
+            near: point,
+            size: size,
+            visibleFrame: (NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main)?.visibleFrame
+        )
+        panel.setFrame(NSRect(origin: origin, size: NSSize(width: size, height: size)), display: true)
 
-        // Adjust for screen bounds
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
-            let visibleFrame = screen.visibleFrame
-            if x + size > visibleFrame.maxX { x = point.x - size - offset }
-            if y + size > visibleFrame.maxY { y = point.y - size - offset }
-            if x < visibleFrame.minX { x = visibleFrame.minX }
-            if y < visibleFrame.minY { y = visibleFrame.minY }
-        }
-
-        panel.setFrame(NSRect(x: x, y: y, width: size, height: size), display: true)
-        panel.alphaValue = 0
-        panel.orderFront(nil)
-
-        // Fade in
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.15
-            panel.animator().alphaValue = 1
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 1
+            panel.orderFront(nil)
+        } else {
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.15
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
         }
 
         self.panel = panel
@@ -165,20 +258,56 @@ final class TriggerIconController {
         startAutoDismissTimer()
     }
 
+    static func panelOrigin(near point: CGPoint, size: CGFloat, visibleFrame: NSRect?) -> NSPoint {
+        let offset: CGFloat = 8
+        let edgePadding: CGFloat = 8
+        var x = point.x + offset
+        var y = point.y - offset - size
+
+        if let visibleFrame {
+            if x + size + edgePadding > visibleFrame.maxX {
+                x = point.x - size - offset
+            }
+            if x < visibleFrame.minX + edgePadding {
+                x = visibleFrame.minX + edgePadding
+            }
+            if y < visibleFrame.minY + edgePadding {
+                y = point.y + offset
+            }
+            if y + size + edgePadding > visibleFrame.maxY {
+                y = visibleFrame.maxY - size - edgePadding
+            }
+        }
+
+        return NSPoint(x: x, y: y)
+    }
+
     /// Dismiss the icon with fade-out and notify via onDismissed.
     func dismiss() {
         guard let panel else { return }
         cancelAllTimers()
 
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.contentView = nil
+            panel.close()
+            cleanup()
+            onDismissed?()
+            return
+        }
+
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
+        }, completionHandler: { [weak self, weak panel] in
             Task { @MainActor in
+                guard let panel else { return }
                 panel.contentView = nil
                 panel.close()
-                self?.cleanup()
-                self?.onDismissed?()
+                // Guard against a newer `show()` that replaced `self.panel` during the fade.
+                guard let self, self.panel === panel else { return }
+                self.cleanup()
+                self.onDismissed?()
             }
         })
     }
@@ -190,6 +319,31 @@ final class TriggerIconController {
         panel.contentView = nil
         panel.close()
         cleanup()
+    }
+
+    private func makeBackdropView(wrapping trackingView: TriggerTrackingView, frame: NSRect) -> NSView {
+        trackingView.autoresizingMask = [.width, .height]
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            let glassView = NSGlassEffectView(frame: frame)
+            glassView.style = .regular
+            glassView.cornerRadius = frame.width / 2
+            glassView.contentView = trackingView
+            return glassView
+        }
+        #endif
+
+        let effectView = NSVisualEffectView(frame: frame)
+        effectView.material = .popover
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = frame.width / 2
+        effectView.layer?.cornerCurve = .continuous
+        effectView.layer?.masksToBounds = true
+        effectView.addSubview(trackingView)
+        return effectView
     }
 
     private func cleanup() {

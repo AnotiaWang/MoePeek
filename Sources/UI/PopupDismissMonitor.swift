@@ -35,7 +35,7 @@ final class PopupDismissMonitor {
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { // Escape
                 Task { @MainActor in
-                    self?.onDismiss()
+                    self?.dismissForGlobalEscape()
                 }
             }
         }
@@ -54,14 +54,37 @@ final class PopupDismissMonitor {
         }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { // Escape
-                Task { @MainActor in
-                    self?.onDismiss()
-                }
-                return nil // Consume the event
+            guard let self, event.keyCode == 53 else { return event } // Escape
+            guard self.shouldConsumeLocalEscape(for: event.window) else {
+                return event
             }
-            return event
+            Task { @MainActor [weak self] in
+                self?.onDismiss()
+            }
+            return nil // Consume the event
         }
+    }
+
+    func shouldConsumeLocalEscape(for eventWindow: NSWindow?) -> Bool {
+        // Let popovers, menus, sheets, or other windows handle Escape first.
+        if let eventWindow, eventWindow !== panel {
+            return false
+        }
+        if panel.attachedSheet != nil {
+            return false
+        }
+        if let popupPanel = panel as? PopupPanel,
+           popupPanel.reasoningPopoverWindows.allObjects.contains(where: \.isVisible) {
+            return false
+        }
+        if panel.childWindows?.contains(where: \.isVisible) == true {
+            return false
+        }
+        // Let IME cancel marked text composition instead of closing the whole panel.
+        if let textView = panel.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return false
+        }
+        return true
     }
 
     func isOutsideClick(in window: NSWindow?, at location: NSPoint) -> Bool {
@@ -79,6 +102,11 @@ final class PopupDismissMonitor {
     }
 
     private func dismissForOutsideClick() {
+        guard !isPinned() else { return }
+        onDismiss()
+    }
+
+    private func dismissForGlobalEscape() {
         guard !isPinned() else { return }
         onDismiss()
     }

@@ -29,6 +29,108 @@ struct PopupPanelLayoutTests {
         #expect(monitor.isOutsideClick(in: nil, at: .zero))
     }
 
+    @Test func localEscapeRespectsPopoverAndIMEComposition() throws {
+        let panel = PopupPanel(contentRect: NSRect(x: 20, y: 20, width: 450, height: 350))
+        let popover = NSPanel(contentRect: NSRect(x: 500, y: 20, width: 320, height: 180),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let monitor = PopupDismissMonitor(panel: panel, onDismiss: {})
+        defer {
+            popover.orderOut(nil)
+            panel.orderOut(nil)
+        }
+
+        // Plain panel with no popover or IME composition should consume Escape.
+        #expect(monitor.shouldConsumeLocalEscape(for: panel))
+        // Escape delivered to a different window (e.g. menu or popover) must not close the panel.
+        #expect(!monitor.shouldConsumeLocalEscape(for: popover))
+
+        // Visible reasoning popover prevents the main panel from swallowing Escape.
+        let marker = ReasoningPopoverWindowView(panel: panel)
+        try #require(popover.contentView).addSubview(marker)
+        popover.orderFront(nil)
+        #expect(!monitor.shouldConsumeLocalEscape(for: panel))
+        popover.orderOut(nil)
+        marker.removeFromSuperview()
+        #expect(monitor.shouldConsumeLocalEscape(for: panel))
+    }
+
+    @Test func popupPanelHandlesOpenSettingsAndCloseShortcuts() throws {
+        let panel = PopupPanel(contentRect: NSRect(x: 20, y: 20, width: 450, height: 350))
+        var settingsTriggered = 0
+        var closeTriggered = 0
+        panel.onOpenSettingsShortcut = {
+            settingsTriggered += 1
+            return true
+        }
+        panel.onCloseShortcut = {
+            closeTriggered += 1
+            return true
+        }
+
+        let cmdComma = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: ",",
+            charactersIgnoringModifiers: ",",
+            isARepeat: false,
+            keyCode: 43
+        ))
+        panel.sendEvent(cmdComma)
+        #expect(settingsTriggered == 1)
+
+        let cmdW = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: "w",
+            charactersIgnoringModifiers: "w",
+            isARepeat: false,
+            keyCode: 13
+        ))
+        panel.sendEvent(cmdW)
+        #expect(closeTriggered == 1)
+
+        // Repeated keydown should not fire again.
+        let repeatedComma = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: ",",
+            charactersIgnoringModifiers: ",",
+            isARepeat: true,
+            keyCode: 43
+        ))
+        panel.sendEvent(repeatedComma)
+        #expect(settingsTriggered == 1)
+    }
+
+    @Test func triggerIconOriginFlipsAtScreenEdges() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = TriggerIconPanel.size
+
+        // Near bottom edge: flips above cursor instead of clamping over selection.
+        let nearBottom = TriggerIconController.panelOrigin(near: CGPoint(x: 200, y: 20), size: size, visibleFrame: screen)
+        #expect(nearBottom.y == CGFloat(28))
+
+        // Near top edge: clamped within top edge padding.
+        let nearTop = TriggerIconController.panelOrigin(near: CGPoint(x: 200, y: 950), size: size, visibleFrame: screen)
+        #expect(nearTop.y == screen.maxY - size - 8)
+
+        // Near right edge: flips to left of cursor.
+        let nearRight = TriggerIconController.panelOrigin(near: CGPoint(x: 1430, y: 500), size: size, visibleFrame: screen)
+        #expect(nearRight.x == 1430 - size - 8)
+    }
+
     @Test(arguments: [200, 350, 500], [12, 13, 16, 20])
     func longTextLayoutSettles(baselineHeight: Int, fontSize: Int) async throws {
         let preferences = LayoutTestPreferences(height: baselineHeight, fontSize: fontSize)
