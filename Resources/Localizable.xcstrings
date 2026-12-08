@@ -2708,12 +2708,12 @@
         }
       }
     },
-    "Smart Translation has no default shortcut. It uses selected content first, then the clipboard snapshot captured before selection lookup, and opens manual input when both are empty." : {
+    "Smart Translation uses selected content first. If nothing is selected, it opens manual input unless clipboard fallback is turned on and the clipboard contains translatable content." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "智能翻译默认不绑定快捷键。它会优先使用选中内容，其次使用查找选中内容前保存的剪贴板快照；两者都为空时进入手动输入。"
+            "value" : "智能翻译优先翻译选中内容。没有选中内容时，只有开启剪贴板回退且剪贴板中有可翻译内容才会翻译剪贴板，否则会打开手动输入。"
           }
         }
       }
@@ -2975,6 +2975,16 @@
         }
       }
     },
+    "This shortcut is already assigned to another MoePeek action. Clear that binding first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此快捷键已被 MoePeek 的其他操作占用，请先清除原绑定。"
+          }
+        }
+      }
+    },
     "Tip: open the SF Symbols app from Apple to browse all available names, then paste one above. Names are case-sensitive." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3143,6 +3153,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传"
+          }
+        }
+      }
+    },
+    "Use clipboard as a Smart Translation fallback" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能翻译回退到剪贴板"
           }
         }
       }

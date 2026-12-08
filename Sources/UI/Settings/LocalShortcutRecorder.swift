@@ -2,27 +2,25 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
-/// Prevents app-wide shortcuts from taking over the popup-local swap binding.
+/// Prevents collisions with other MoePeek actions, including the popup-local swap binding.
 struct GlobalShortcutRecorder: View {
     private let title: LocalizedStringKey
     private let name: KeyboardShortcuts.Name
-    @State private var lastAcceptedShortcut: KeyboardShortcuts.Shortcut?
 
     init(_ title: LocalizedStringKey, name: KeyboardShortcuts.Name) {
         self.title = title
         self.name = name
-        _lastAcceptedShortcut = State(initialValue: KeyboardShortcuts.getShortcut(for: name))
     }
 
     var body: some View {
-        KeyboardShortcuts.Recorder(title, name: name) { shortcut in
-            if let shortcut, shortcut == SwapLanguagesShortcut.current {
-                NSSound.beep()
-                KeyboardShortcuts.setShortcut(lastAcceptedShortcut, for: name)
-            } else {
-                lastAcceptedShortcut = shortcut
+        KeyboardShortcuts.Recorder(title, name: name)
+            .shortcutValidation { shortcut in
+                if shortcut == SwapLanguagesShortcut.current ||
+                    KeyboardShortcuts.Name.isGlobalTranslationShortcutInUse(shortcut, excluding: name) {
+                    return .disallow(reason: String(localized: "This shortcut is already assigned to another MoePeek action. Clear that binding first."))
+                }
+                return .allow
             }
-        }
     }
 }
 

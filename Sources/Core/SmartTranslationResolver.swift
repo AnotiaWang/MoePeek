@@ -13,10 +13,11 @@ enum SmartTranslationResult: Sendable, Equatable {
 @MainActor
 enum SmartTranslationResolver {
     static func resolve(
+        usesClipboardFallback: Bool = true,
         captureClipboardSnapshot: @MainActor () async -> RichTextImporter.Payload? = makeClipboardSnapshot,
         grabSelection: @MainActor () async -> RichSourceDocument? = TextSelectionManager.grabSelectedDocument
     ) async -> SmartTranslationResult {
-        let clipboardSnapshot = await captureClipboardSnapshot()
+        let clipboardSnapshot = usesClipboardFallback ? await captureClipboardSnapshot() : nil
         guard !Task.isCancelled else { return .cancelled }
 
         if let selection = await grabSelection(),

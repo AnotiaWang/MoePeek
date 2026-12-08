@@ -28,7 +28,7 @@
 
 **Translation Modes**
 
-- **Smart Translation**: Use selected content first, fall back to the clipboard snapshot captured when invoked, or open manual input when both are empty
+- **Smart Translation**: Use selected content first, optionally fall back to the clipboard snapshot captured when invoked, then open manual input
 - **Select & Translate**: Select text in any app, get instant translation in a floating panel
 - **OCR Screenshot**: Capture a screen region and translate the recognized text
 - **Clipboard Translation**: Translate whatever's on your clipboard
@@ -94,7 +94,7 @@ On first launch, MoePeek walks you through an onboarding flow to grant the requi
 | Manual Input | `⌥ A` |
 | Clipboard Translation | `⌥ V` |
 
-All shortcuts can be customized in **Settings → General**. Smart Translation is opt-in and never changes existing shortcut bindings; assign it there if you want the unified fallback behavior.
+All shortcuts can be customized in **Settings → General**. To use one key for selection translation and manual input, assign it to Smart Translation and turn off its clipboard fallback. Clear any existing binding for that key before assigning it.
 
 ### OpenClip Integration
 

@@ -72,7 +72,9 @@ final class TranslationCoordinator {
         registry: TranslationProviderRegistry,
         grabSelection: @escaping @MainActor () async -> RichSourceDocument? = TextSelectionManager.grabSelectedDocument,
         captureOCR: @escaping @MainActor () async throws -> String = ScreenCaptureOCR.captureAndRecognize,
-        resolveSmart: @escaping @MainActor () async -> SmartTranslationResult = { await SmartTranslationResolver.resolve() },
+        resolveSmart: @escaping @MainActor () async -> SmartTranslationResult = {
+            await SmartTranslationResolver.resolve(usesClipboardFallback: Defaults[.smartTranslationUsesClipboardFallback])
+        },
         ocrPasteboard: NSPasteboard = .general
     ) {
         self.permissionManager = permissionManager
@@ -85,7 +87,7 @@ final class TranslationCoordinator {
 
     // MARK: - Public Actions
 
-    /// Triggered by the smart shortcut: selected content → invocation-time clipboard → manual input.
+    /// Triggered by the smart shortcut: selected content → optional invocation-time clipboard → manual input.
     /// Selection capture intentionally runs without an Accessibility permission gate so the
     /// clipboard and manual-input fallbacks remain available when that permission is missing.
     @discardableResult

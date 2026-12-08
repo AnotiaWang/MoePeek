@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct GeneralSettingsView: View {
     @Default(.isAutoDetectEnabled) private var isAutoDetectEnabled
+    @Default(.smartTranslationUsesClipboardFallback) private var smartTranslationUsesClipboardFallback
     @Default(.textDetectionMode) private var textDetectionMode
     @Default(.triggerActivationMode) private var triggerActivationMode
     @Default(.showInDock) private var showInDock
@@ -48,7 +49,8 @@ struct GeneralSettingsView: View {
         Form {
             Section("Keyboard Shortcuts") {
                 GlobalShortcutRecorder("Smart Translation:", name: .smartTranslation)
-                Text("Smart Translation has no default shortcut. It uses selected content first, then the clipboard snapshot captured before selection lookup, and opens manual input when both are empty.")
+                Toggle("Use clipboard as a Smart Translation fallback", isOn: $smartTranslationUsesClipboardFallback)
+                Text("Smart Translation uses selected content first. If nothing is selected, it opens manual input unless clipboard fallback is turned on and the clipboard contains translatable content.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 GlobalShortcutRecorder("Selection Translation:", name: .translateSelection)
