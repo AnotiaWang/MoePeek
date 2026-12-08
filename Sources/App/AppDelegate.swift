@@ -51,6 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupShortcuts()
         setupSelectionMonitor()
 
+        #if canImport(Translation)
+        if #available(macOS 15.0, *), Defaults[.enabledProviders].contains("apple") {
+            let targetCode = Defaults[.targetLanguage]
+            Task(priority: .utility) {
+                await AppleTranslationAvailability.shared.warmUp(targetLanguageCode: targetCode)
+            }
+        }
+        #endif
+
         // Show onboarding on first launch; returning users start silently as a menu bar app.
         if !Defaults[.hasCompletedOnboarding] {
             // Delay to let SwiftUI finish scene setup; async alone is insufficient.
@@ -259,6 +268,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch result {
             case .selection, .clipboard:
                 self.panelController.showAtCursor()
+            case .restoredLastResult:
+                if self.coordinator.isPinned, self.panelController.isVisible {
+                    self.panelController.showAtCursor()
+                } else {
+                    self.panelController.showAtScreenCenter()
+                }
             case .manualInput:
                 self.panelController.showAtScreenCenter()
             case .cancelled:

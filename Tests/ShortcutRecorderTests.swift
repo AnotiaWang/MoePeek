@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import KeyboardShortcuts
 import Testing
 @testable import MoePeek
@@ -45,5 +46,15 @@ struct ShortcutRecorderTests {
         }
 
         #expect(recorder.placeholderString == recordingPrompt)
+    }
+
+    @Test func swapShortcutReservesStandardSettingsShortcut() {
+        #expect(SwapLanguagesShortcut.isReserved(.init(.comma, modifiers: .command)))
+        #expect(!SwapLanguagesShortcut.isReserved(.init(.y, modifiers: [.option, .shift])))
+    }
+
+    @Test func updatedDefaultPreferencesMatchExpectations() {
+        #expect(Defaults.Keys.popupFontSize.defaultValue == 13)
+        #expect(Defaults.Keys.smartTranslationRestoresLastResult.defaultValue == true)
     }
 }

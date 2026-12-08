@@ -369,12 +369,80 @@ import Testing
         #expect(failureCoordinator.globalError != nil)
     }
 
+    @Test func smartTranslationRestoresLastResultOnlyWhenEnabledAndSessionExists() async {
+        var smartResult: SmartTranslationResult = .manualInput
+        var restoreEnabled = false
+        let coordinator = makeCoordinator(
+            resolveSmart: { smartResult },
+            restoresLastResultOnEmptySmart: { restoreEnabled }
+        )
+
+        // Fresh launch with no prior session falls back to manual input even when enabled.
+        restoreEnabled = true
+        #expect(await coordinator.translateSmart() == .manualInput)
+        #expect(coordinator.sourceText.isEmpty)
+
+        // Disabled setting does not cache across dismiss.
+        restoreEnabled = false
+        coordinator.translate("first")
+        for _ in 0 ..< 100 where !coordinator.hasAnyResult { await Task.yield() }
+        coordinator.dismiss()
+        #expect(await coordinator.translateSmart() == .manualInput)
+        #expect(coordinator.sourceText.isEmpty)
+
+        // Enabled setting restores after dismiss.
+        restoreEnabled = true
+        coordinator.translate("hello world")
+        for _ in 0 ..< 100 where !coordinator.hasAnyResult { await Task.yield() }
+        coordinator.dismiss()
+
+        #expect(await coordinator.translateSmart() == .restoredLastResult)
+        #expect(coordinator.isRestoredSession)
+        #expect(coordinator.sourceText == "hello world")
+        #expect(coordinator.hasAnyResult)
+
+        // Empty manual input + dismiss must not overwrite the cached valid session.
+        coordinator.prepareInputMode()
+        coordinator.dismiss()
+        #expect(await coordinator.translateSmart() == .restoredLastResult)
+        #expect(coordinator.sourceText == "hello world")
+
+        // New selection overwrites the cached session.
+        smartResult = .selection(.plain("fresh selection"))
+        #expect(await coordinator.translateSmart() == .selection(.plain("fresh selection")))
+        #expect(!coordinator.isRestoredSession)
+        for _ in 0 ..< 100 where !coordinator.hasAnyResult { await Task.yield() }
+        coordinator.dismiss()
+
+        smartResult = .manualInput
+        #expect(await coordinator.translateSmart() == .restoredLastResult)
+        #expect(coordinator.sourceText == "fresh selection")
+    }
+
+    @Test func smartTranslationPreservesOpenActiveSessionWhenNoNewContent() async {
+        let coordinator = makeCoordinator(
+            resolveSmart: { .manualInput },
+            restoresLastResultOnEmptySmart: { true }
+        )
+
+        coordinator.translate("still open")
+        for _ in 0 ..< 100 where !coordinator.hasAnyResult { await Task.yield() }
+        let generationBefore = coordinator.translationGeneration
+
+        let outcome = await coordinator.translateSmart()
+        #expect(outcome == .restoredLastResult)
+        #expect(coordinator.sourceText == "still open")
+        #expect(coordinator.translationGeneration == generationBefore)
+        #expect(coordinator.hasAnyResult)
+    }
+
     private func makeCoordinator(
         accessibilityGranted: Bool = true,
         screenRecordingGranted: Bool = true,
         grabSelection: @escaping @MainActor () async -> RichSourceDocument? = { nil },
         captureOCR: @escaping @MainActor () async throws -> String = { throw OCRError.captureCancelled },
         resolveSmart: @escaping @MainActor () async -> SmartTranslationResult = { .cancelled },
+        restoresLastResultOnEmptySmart: @escaping @MainActor () -> Bool = { false },
         ocrPasteboard: NSPasteboard = .general
     ) -> TranslationCoordinator {
         let provider = TestTranslationProvider()
@@ -395,6 +463,7 @@ import Testing
             grabSelection: grabSelection,
             captureOCR: captureOCR,
             resolveSmart: resolveSmart,
+            restoresLastResultOnEmptySmart: restoresLastResultOnEmptySmart,
             ocrPasteboard: ocrPasteboard
         )
     }

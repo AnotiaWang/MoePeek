@@ -270,6 +270,10 @@ enum SwapLanguagesShortcut {
             return true
         }
 
+        if shortcut == .init(.comma, modifiers: .command) {
+            return true
+        }
+
         if shortcut.modifiers == .command,
            let key = shortcut.key,
            popupReservedNumberKeys.contains(key) {
@@ -288,6 +292,7 @@ enum SwapLanguagesShortcut {
 
 extension Defaults.Keys {
     static let smartTranslationUsesClipboardFallback = Key<Bool>("smartTranslationUsesClipboardFallback", default: true)
+    static let smartTranslationRestoresLastResult = Key<Bool>("smartTranslationRestoresLastResult", default: true)
 
     // Optional HTTP CONNECT proxy for Google Translate.
     static let googleProxyEnabled = Key<Bool>("provider_google_proxyEnabled", default: false)
@@ -341,7 +346,7 @@ extension Defaults.Keys {
     static let popupDefaultWidth = Key<Int>("popupDefaultWidth", default: 450)
     static let popupDefaultHeight = Key<Int>("popupDefaultHeight", default: 350)
     static let popupInputHeight = Key<Int>("popupInputHeight", default: 48)
-    static let popupFontSize = Key<Int>("popupFontSize", default: 12)
+    static let popupFontSize = Key<Int>("popupFontSize", default: 13)
     static let reasoningDisplay = Key<ReasoningDisplay>("reasoningDisplay", default: .status)
     static let popupFontName = Key<String>("popupFontName", default: "")
 

@@ -51,34 +51,80 @@ struct AppleTranslationProvider: TranslationProvider {
         let source = validSource.flatMap { Locale.Language(identifier: $0) }
         let target = Locale.Language(identifier: targetLang)
 
-        let availability = LanguageAvailability()
+        let status: LanguageAvailability.Status
         if let source {
-            let status = await availability.status(from: source, to: target)
-            switch status {
-            case .installed:
-                break
-            case .supported:
-                throw TranslationError.languageNotInstalled(source: sourceLang, target: targetLang)
-            case .unsupported:
-                throw TranslationError.languageUnsupported(source: sourceLang, target: targetLang)
-            @unknown default:
-                break
-            }
+            status = try await AppleTranslationAvailability.shared.status(from: source, to: target)
         } else {
-            let status = try await availability.status(for: text, to: target)
-            switch status {
-            case .installed:
-                break
-            case .supported:
-                throw TranslationError.languageNotInstalled(source: nil, target: targetLang)
-            case .unsupported:
-                throw TranslationError.languageUnsupported(source: nil, target: targetLang)
-            @unknown default:
-                break
-            }
+            status = try await AppleTranslationAvailability.shared.status(for: text, to: target)
         }
 
-        let windowRef = UncheckedSendable<NSWindow?>(nil)
+        switch status {
+        case .installed:
+            break
+        case .supported:
+            throw TranslationError.languageNotInstalled(source: validSource, target: targetLang)
+        case .unsupported:
+            throw TranslationError.languageUnsupported(source: validSource, target: targetLang)
+        @unknown default:
+            break
+        }
+
+        if #available(macOS 26.0, *), let source {
+            return try await translateDirectly(
+                text,
+                source: source,
+                target: target,
+                sourceLang: validSource,
+                targetLang: targetLang
+            )
+        }
+
+        return try await translateViaBridge(text, source: source, target: target)
+    }
+
+    @available(macOS 26.0, *)
+    private func translateDirectly(
+        _ text: String,
+        source: Locale.Language,
+        target: Locale.Language,
+        sourceLang: String?,
+        targetLang: String
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let session = TranslationSession(installedSource: source, target: target)
+        do {
+            let response = try await session.translate(text)
+            try Task.checkCancellation()
+            return response.targetText
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            if await !session.isReady {
+                let status = try? await AppleTranslationAvailability.shared.status(from: source, to: target)
+                switch status {
+                case .unsupported:
+                    throw TranslationError.languageUnsupported(source: sourceLang, target: targetLang)
+                case .supported, .none:
+                    throw TranslationError.languageNotInstalled(source: sourceLang, target: targetLang)
+                case .installed:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+            throw error
+        }
+    }
+
+    private func translateViaBridge(
+        _ text: String,
+        source: Locale.Language?,
+        target: Locale.Language
+    ) async throws -> String {
+        let bridgeSession = await MainActor.run { BridgeSession() }
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -92,21 +138,17 @@ struct AppleTranslationProvider: TranslationProvider {
                         defer: true
                     )
                     window.isReleasedWhenClosed = false
-                    windowRef.value = window
 
                     if Task.isCancelled {
-                        window.contentView = nil
-                        window.close()
-                        continuation.resume(throwing: CancellationError())
+                        bridgeSession.finish(.failure(CancellationError()))
+                    }
+
+                    guard bridgeSession.attach(continuation: continuation, window: window) else {
                         return
                     }
 
                     let bridge = TranslationBridgeView(text: text, configuration: config) { result in
-                        continuation.resume(with: result)
-                        Task { @MainActor in
-                            window.contentView = nil
-                            window.close()
-                        }
+                        bridgeSession.finish(result)
                     }
 
                     let hostingView = NSHostingView(rootView: bridge)
@@ -116,39 +158,131 @@ struct AppleTranslationProvider: TranslationProvider {
             }
         } onCancel: {
             Task { @MainActor in
-                windowRef.value?.contentView = nil
-                windowRef.value?.close()
-                windowRef.value = nil
+                bridgeSession.finish(.failure(CancellationError()))
             }
         }
     }
 }
 
-// MARK: - Sendable Box
+// MARK: - Availability Helper
 
-/// A mutable box for passing references across concurrency boundaries when the
-/// value is logically protected by the caller (e.g. only mutated on @MainActor).
-private final class UncheckedSendable<T>: @unchecked Sendable {
-    var value: T
-    init(_ value: T) { self.value = value }
+/// Manages `LanguageAvailability` queries with startup warm-up and cold-start confirmation
+/// retries. On a cold `translationd` XPC handshake, the first `status(...)` query can transiently
+/// return `.supported` even when the language pack is already installed on disk.
+@available(macOS 15.0, *)
+actor AppleTranslationAvailability {
+    static let shared = AppleTranslationAvailability()
+    static let defaultRetryDelays: [Duration] = [.milliseconds(150), .milliseconds(300)]
+
+    private let availability = LanguageAvailability()
+
+    /// Pre-warms the `translationd` XPC connection and MobileAsset inventory at app launch.
+    func warmUp(targetLanguageCode: String = "zh-Hans") async {
+        _ = await availability.supportedLanguages
+        let targetCode = SupportedLanguages.codeSet.contains(targetLanguageCode) ? targetLanguageCode : "zh-Hans"
+        let sourceCode = targetCode.hasPrefix("en") ? "zh-Hans" : "en"
+        _ = await availability.status(
+            from: Locale.Language(identifier: sourceCode),
+            to: Locale.Language(identifier: targetCode)
+        )
+    }
+
+    func status(from source: Locale.Language, to target: Locale.Language) async throws -> LanguageAvailability.Status {
+        try await Self.resolveStatus(
+            check: { await self.rawStatus(from: source, to: target) },
+            warmUp: { await self.primeSupportedLanguages() }
+        )
+    }
+
+    func status(for text: String, to target: Locale.Language) async throws -> LanguageAvailability.Status {
+        try await Self.resolveStatus(
+            check: { try await self.rawStatus(for: text, to: target) },
+            warmUp: { await self.primeSupportedLanguages() }
+        )
+    }
+
+    static func resolveStatus(
+        check: @Sendable () async throws -> LanguageAvailability.Status,
+        warmUp: @Sendable () async -> Void = {},
+        sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        retryDelays: [Duration] = defaultRetryDelays
+    ) async throws -> LanguageAvailability.Status {
+        var status = try await check()
+        guard status == .supported else { return status }
+
+        await warmUp()
+        for delay in retryDelays {
+            try Task.checkCancellation()
+            try await sleep(delay)
+            try Task.checkCancellation()
+            status = try await check()
+            if status != .supported {
+                return status
+            }
+        }
+        return status
+    }
+
+    private func rawStatus(from source: Locale.Language, to target: Locale.Language) async -> LanguageAvailability.Status {
+        await availability.status(from: source, to: target)
+    }
+
+    private func rawStatus(for text: String, to target: Locale.Language) async throws -> LanguageAvailability.Status {
+        try await availability.status(for: text, to: target)
+    }
+
+    private func primeSupportedLanguages() async {
+        _ = await availability.supportedLanguages
+    }
 }
 
 // MARK: - Translation Bridge
+
+/// Coordinates single-shot continuation resumption and hidden-window teardown on `@MainActor`,
+/// preventing leaked continuations when cancellation races with SwiftUI view mounting.
+@available(macOS 15.0, *)
+@MainActor
+private final class BridgeSession {
+    private var continuation: CheckedContinuation<String, Error>?
+    private var window: NSWindow?
+    private var isFinished = false
+
+    @discardableResult
+    func attach(continuation: CheckedContinuation<String, Error>, window: NSWindow) -> Bool {
+        if isFinished {
+            window.contentView = nil
+            window.close()
+            continuation.resume(throwing: CancellationError())
+            return false
+        }
+        self.continuation = continuation
+        self.window = window
+        return true
+    }
+
+    func finish(_ result: Result<String, Error>) {
+        guard !isFinished else { return }
+        isFinished = true
+        let activeContinuation = continuation
+        continuation = nil
+        let activeWindow = window
+        window = nil
+        activeWindow?.contentView = nil
+        activeWindow?.close()
+        activeContinuation?.resume(with: result)
+    }
+}
 
 @available(macOS 15.0, *)
 private struct TranslationBridgeView: View {
     let text: String
     let configuration: TranslationSession.Configuration
-    let onComplete: (Result<String, Error>) -> Void
-
-    @State private var completed = false
+    let onComplete: @MainActor (Result<String, Error>) -> Void
 
     var body: some View {
         Color.clear
             .frame(width: 1, height: 1)
             .translationTask(configuration) { session in
-                guard !completed else { return }
-                completed = true
                 do {
                     let response = try await session.translate(text)
                     onComplete(.success(response.targetText))
@@ -157,8 +291,6 @@ private struct TranslationBridgeView: View {
                 }
             }
             .onDisappear {
-                guard !completed else { return }
-                completed = true
                 onComplete(.failure(TranslationError.translationSessionFailed))
             }
     }
@@ -209,67 +341,97 @@ struct LanguageDownloadView: View {
     @State private var selectedSource = "en"
     @State private var selectedTarget = "zh-Hans"
     @State private var pairStatus: PairStatus?
+    @State private var isDownloading = false
     @State private var downloadConfiguration: TranslationSession.Configuration?
 
     private var selectionId: String { "\(selectedSource)-\(selectedTarget)" }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Picker("From:", selection: $selectedSource) {
-                    ForEach(Self.languages, id: \.code) { code, name in
-                        Text(name).tag(code)
-                    }
-                }
-                .frame(maxWidth: 200)
+    private var isDownloadDisabled: Bool {
+        if isDownloading { return true }
+        switch pairStatus {
+        case .installed, .unsupported, .checking, .none:
+            return true
+        case .needsDownload, .unknown:
+            return false
+        }
+    }
 
-                Picker("To:", selection: $selectedTarget) {
-                    ForEach(Self.languages, id: \.code) { code, name in
-                        Text(name).tag(code)
-                    }
+    var body: some View {
+        Group {
+            Picker("From", selection: $selectedSource) {
+                ForEach(Self.languages, id: \.code) { code, name in
+                    Text(name).tag(code)
                 }
-                .frame(maxWidth: 200)
             }
 
-            HStack {
-                Button("Check & Download") {
-                    downloadConfiguration = .init(
-                        source: Locale.Language(identifier: selectedSource),
-                        target: Locale.Language(identifier: selectedTarget)
-                    )
+            Picker("To", selection: $selectedTarget) {
+                ForEach(Self.languages, id: \.code) { code, name in
+                    Text(name).tag(code)
                 }
+            }
 
-                if let pairStatus {
-                    Text(pairStatus.label)
-                        .font(.callout)
-                        .foregroundStyle(pairStatus.color)
+            LabeledContent("Status") {
+                HStack(spacing: 8) {
+                    if pairStatus == .checking || isDownloading {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    if let pairStatus {
+                        Text(pairStatus.label)
+                            .font(.callout)
+                            .foregroundStyle(pairStatus.color)
+                    }
+
+                    Button("Check & Download") {
+                        isDownloading = true
+                        downloadConfiguration = .init(
+                            source: Locale.Language(identifier: selectedSource),
+                            target: Locale.Language(identifier: selectedTarget)
+                        )
+                    }
+                    .disabled(isDownloadDisabled)
                 }
             }
         }
         .task(id: selectionId) {
+            isDownloading = false
+            downloadConfiguration = nil
             pairStatus = .checking
-            let availability = LanguageAvailability()
             let source = Locale.Language(identifier: selectedSource)
             let target = Locale.Language(identifier: selectedTarget)
-            let status = await availability.status(from: source, to: target)
-            pairStatus = switch status {
-            case .installed: .installed
-            case .supported: .needsDownload
-            case .unsupported: .unsupported
-            @unknown default: .unknown
+            do {
+                let status = try await AppleTranslationAvailability.shared.status(from: source, to: target)
+                pairStatus = mapStatus(status)
+            } catch is CancellationError {
+                return
+            } catch {
+                pairStatus = .unknown
             }
         }
         .translationTask(downloadConfiguration) { session in
+            defer {
+                isDownloading = false
+                downloadConfiguration = nil
+            }
             do {
                 try await session.prepareTranslation()
                 pairStatus = .installed
             } catch {
-                let availability = LanguageAvailability()
                 let source = Locale.Language(identifier: selectedSource)
                 let target = Locale.Language(identifier: selectedTarget)
-                let status = await availability.status(from: source, to: target)
-                pairStatus = status == .installed ? .installed : .needsDownload
+                let status = try? await AppleTranslationAvailability.shared.status(from: source, to: target)
+                pairStatus = status.map(mapStatus) ?? .needsDownload
             }
+        }
+    }
+
+    private func mapStatus(_ status: LanguageAvailability.Status) -> PairStatus {
+        switch status {
+        case .installed: .installed
+        case .supported: .needsDownload
+        case .unsupported: .unsupported
+        @unknown default: .unknown
         }
     }
 }

@@ -15,6 +15,25 @@ final class TranslationCoordinator {
         }
     }
 
+    /// Outcome of a smart translation invocation.
+    enum SmartTranslationOutcome: Sendable, Equatable {
+        case selection(RichSourceDocument)
+        case clipboard(RichSourceDocument)
+        case restoredLastResult
+        case manualInput
+        case cancelled
+    }
+
+    private struct LastTranslationSession {
+        let sourceText: String
+        let detectedLanguage: String?
+        let targetLanguage: String
+        let detectionResult: DetectionResult?
+        let activeSlots: [any TranslationProvider]
+        let providerStates: [String: ProviderState]
+        let providerReasoning: [String: ProviderReasoning]
+    }
+
     /// Overall translation phase.
     enum Phase: Sendable {
         case idle
@@ -61,6 +80,8 @@ final class TranslationCoordinator {
     private(set) var translationGeneration: Int = 0
     private(set) var copiedProviderID: String?
     private(set) var copyFeedbackGeneration: Int = 0
+    /// Whether the currently displayed active session was restored from the previous closed session.
+    private(set) var isRestoredSession: Bool = false
     /// Single source of truth for popup pin state. PopupView toggles, PopupPanelController reads.
     var isPinned: Bool = false
 
@@ -69,11 +90,15 @@ final class TranslationCoordinator {
     private let grabSelection: @MainActor () async -> RichSourceDocument?
     private let captureOCR: @MainActor () async throws -> String
     private let resolveSmart: @MainActor () async -> SmartTranslationResult
+    @ObservationIgnored private let restoresLastResultOnEmptySmart: @MainActor () -> Bool
     private let ocrPasteboard: NSPasteboard
     /// Invalidates capture actions that are still awaiting a result when a newer session starts.
     private var actionToken = 0
     private var activeTasks: [String: Task<Void, Never>] = [:]
     private var copyFeedbackTask: Task<Void, Never>?
+    /// In-memory snapshot of the most recent valid translation session (never persisted to disk,
+    /// and drops raw `sourceAttachments` bytes to keep long-running memory bounded).
+    @ObservationIgnored private var lastSession: LastTranslationSession?
 
     init(
         permissionManager: any PermissionChecking,
@@ -83,6 +108,9 @@ final class TranslationCoordinator {
         resolveSmart: @escaping @MainActor () async -> SmartTranslationResult = {
             await SmartTranslationResolver.resolve(usesClipboardFallback: Defaults[.smartTranslationUsesClipboardFallback])
         },
+        restoresLastResultOnEmptySmart: @escaping @MainActor () -> Bool = {
+            Defaults[.smartTranslationRestoresLastResult]
+        },
         ocrPasteboard: NSPasteboard = .general
     ) {
         self.permissionManager = permissionManager
@@ -90,29 +118,38 @@ final class TranslationCoordinator {
         self.grabSelection = grabSelection
         self.captureOCR = captureOCR
         self.resolveSmart = resolveSmart
+        self.restoresLastResultOnEmptySmart = restoresLastResultOnEmptySmart
         self.ocrPasteboard = ocrPasteboard
     }
 
     // MARK: - Public Actions
 
-    /// Triggered by the smart shortcut: selected content → optional invocation-time clipboard → manual input.
+    /// Triggered by the smart shortcut: selected content → optional invocation-time clipboard →
+    /// optional restored last translation → manual input.
     /// Selection capture intentionally runs without an Accessibility permission gate so the
-    /// clipboard and manual-input fallbacks remain available when that permission is missing.
+    /// clipboard, last-result, and manual-input fallbacks remain available when that permission is missing.
     @discardableResult
-    func translateSmart() async -> SmartTranslationResult {
+    func translateSmart() async -> SmartTranslationOutcome {
         let requestToken = beginAction()
         let result = await resolveSmart()
         guard !Task.isCancelled, requestToken == actionToken else { return .cancelled }
 
         switch result {
-        case let .selection(document), let .clipboard(document):
+        case let .selection(document):
             translate(document: document)
+            return .selection(document)
+        case let .clipboard(document):
+            translate(document: document)
+            return .clipboard(document)
         case .manualInput:
+            if restoreLastSessionIfAvailable() {
+                return .restoredLastResult
+            }
             prepareInputMode()
+            return .manualInput
         case .cancelled:
-            break
+            return .cancelled
         }
-        return result
     }
 
     /// Triggered by keyboard shortcut: grab selected text → translate.
@@ -120,9 +157,10 @@ final class TranslationCoordinator {
     func translateSelection() async -> ActionOutcome {
         let requestToken = beginAction()
         guard permissionManager.isAccessibilityGranted else {
+            isRestoredSession = false
             phase = .active
             sourceText = ""
-            globalError = String(localized: "Accessibility permission not granted. Open Settings to enable it.")
+            globalError = String(localized: "Accessibility permission not granted. Open System Settings… to enable it.")
             return .present
         }
 
@@ -154,9 +192,10 @@ final class TranslationCoordinator {
     func ocrAndTranslate() async -> ActionOutcome {
         let requestToken = beginAction()
         guard permissionManager.isScreenRecordingGranted else {
+            isRestoredSession = false
             phase = .active
             sourceText = ""
-            globalError = String(localized: "Screen recording permission not granted. Open Settings to enable it.")
+            globalError = String(localized: "Screen recording permission not granted. Open System Settings… to enable it.")
             return .present
         }
 
@@ -194,9 +233,10 @@ final class TranslationCoordinator {
     func ocrToClipboard() async -> SilentOCROutcome {
         let requestToken = beginAction()
         guard permissionManager.isScreenRecordingGranted else {
+            isRestoredSession = false
             phase = .active
             sourceText = ""
-            globalError = String(localized: "Screen recording permission not granted. Open Settings to enable it.")
+            globalError = String(localized: "Screen recording permission not granted. Open System Settings… to enable it.")
             return .failed
         }
 
@@ -250,6 +290,7 @@ final class TranslationCoordinator {
         invalidatePendingAction()
         cancelAll()
         clearCopyFeedback()
+        isRestoredSession = false
         globalError = nil
         sourceText = ""
         sourceAttachments = [:]
@@ -280,6 +321,7 @@ final class TranslationCoordinator {
 
     private func startTranslation(_ text: String, attachments: [String: SourceImageAttachment]) {
         invalidatePendingAction()
+        isRestoredSession = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             phase = .active
@@ -343,6 +385,7 @@ final class TranslationCoordinator {
               providerStates[provider.id] == .awaitingUser
         else { return }
 
+        isRestoredSession = false
         providerStates[provider.id] = .waiting
         launchProvider(provider, text: sourceText, from: detectedLanguage, to: targetLanguage)
     }
@@ -353,6 +396,7 @@ final class TranslationCoordinator {
               !sourceText.isEmpty,
               providerStates[provider.id]?.isError == true
         else { return }
+        isRestoredSession = false
         activeTasks[provider.id]?.cancel()
         providerStates[provider.id] = .waiting
         launchProvider(provider, text: sourceText, from: detectedLanguage, to: targetLanguage)
@@ -377,9 +421,18 @@ final class TranslationCoordinator {
     }
 
     func dismiss() {
+        if restoresLastResultOnEmptySmart() {
+            if let snapshot = snapshotCurrentSession() {
+                lastSession = snapshot
+            }
+        } else {
+            lastSession = nil
+        }
+
         invalidatePendingAction()
         cancelAll()
         clearCopyFeedback()
+        isRestoredSession = false
         phase = .idle
         sourceText = ""
         sourceAttachments = [:]
@@ -422,6 +475,97 @@ final class TranslationCoordinator {
 
     private func invalidatePendingAction() {
         actionToken &+= 1
+    }
+
+    private var hasActiveTranslationSession: Bool {
+        guard case .active = phase,
+              globalError == nil,
+              !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !activeSlots.isEmpty
+        else { return false }
+        return true
+    }
+
+    /// Captures a normalized in-memory snapshot of the current session before `dismiss()` cancels
+    /// active tasks. In-flight states are converted to `.awaitingUser` so restored cards never spin
+    /// indefinitely, unfinished reasoning is dropped, and `sourceAttachments` bytes are not retained.
+    private func snapshotCurrentSession() -> LastTranslationSession? {
+        guard hasActiveTranslationSession else { return nil }
+
+        var normalizedStates: [String: ProviderState] = [:]
+        var normalizedReasoning: [String: ProviderReasoning] = [:]
+
+        for slot in activeSlots {
+            let state = providerStates[slot.id] ?? .awaitingUser
+            let frozenState: ProviderState = switch state {
+            case .completed, .truncated, .error, .awaitingUser:
+                state
+            case .waiting, .translating, .streaming:
+                .awaitingUser
+            }
+            normalizedStates[slot.id] = frozenState
+
+            switch frozenState {
+            case .completed, .truncated:
+                if let reasoning = providerReasoning[slot.id], reasoning.duration != nil {
+                    normalizedReasoning[slot.id] = reasoning
+                }
+            default:
+                break
+            }
+        }
+
+        return LastTranslationSession(
+            sourceText: sourceText,
+            detectedLanguage: detectedLanguage,
+            targetLanguage: targetLanguage,
+            detectionResult: detectionResult,
+            activeSlots: activeSlots,
+            providerStates: normalizedStates,
+            providerReasoning: normalizedReasoning
+        )
+    }
+
+    private func restoreLastSessionIfAvailable() -> Bool {
+        guard restoresLastResultOnEmptySmart() else {
+            lastSession = nil
+            return false
+        }
+
+        if hasActiveTranslationSession {
+            return true
+        }
+
+        guard let session = lastSession else { return false }
+
+        let validSlots = session.activeSlots.filter { slot in
+            registry.provider(withID: slot.configurationID) != nil
+        }
+        guard !validSlots.isEmpty else {
+            lastSession = nil
+            return false
+        }
+
+        let validIDs = Set(validSlots.map(\.id))
+        let filteredStates = session.providerStates.filter { validIDs.contains($0.key) }
+        let filteredReasoning = session.providerReasoning.filter { validIDs.contains($0.key) }
+
+        invalidatePendingAction()
+        cancelAll()
+        clearCopyFeedback()
+        globalError = nil
+        sourceText = session.sourceText
+        sourceAttachments = [:]
+        detectedLanguage = session.detectedLanguage
+        targetLanguage = session.targetLanguage
+        detectionResult = session.detectionResult
+        activeSlots = validSlots
+        providerStates = filteredStates
+        providerReasoning = filteredReasoning
+        translationGeneration += 1
+        isRestoredSession = true
+        phase = .active
+        return true
     }
 
     /// Markdown sources go to LLM providers verbatim with a preserve-formatting instruction;

@@ -184,6 +184,145 @@ struct TranslationCoordinatorTests {
         #expect(coordinator.allFinished)
     }
 
+    @Test func restoresNormalizedSessionAndDropsAttachmentsAndUnfinishedReasoning() async {
+        let previousDisplay = Defaults[.reasoningDisplay]
+        Defaults[.reasoningDisplay] = .status
+        defer { Defaults[.reasoningDisplay] = previousDisplay }
+
+        let (completedStream, completedContinuation) = AsyncThrowingStream<TranslationStreamEvent, Error>.makeStream()
+        let (inFlightStream, inFlightContinuation) = AsyncThrowingStream<TranslationStreamEvent, Error>.makeStream()
+        defer {
+            completedContinuation.finish()
+            inFlightContinuation.finish()
+        }
+
+        let finishedProvider = ReasoningTestProvider(stream: completedStream, id: "finished")
+        let streamingProvider = ReasoningTestProvider(stream: inFlightStream, id: "streaming")
+        let preferences = ProviderTestPreferences(
+            enabled: [finishedProvider.id, streamingProvider.id],
+            onDemand: [],
+            order: [finishedProvider.id, streamingProvider.id]
+        )
+
+        var restoreEnabled = true
+        let coordinator = TranslationCoordinator(
+            permissionManager: PermissionManager(),
+            registry: preferences.registry(providers: [finishedProvider, streamingProvider]),
+            resolveSmart: { .manualInput },
+            restoresLastResultOnEmptySmart: { restoreEnabled }
+        )
+
+        let attachment = SourceImageAttachment(id: "img-1", data: Data([1, 2, 3, 4]))
+        coordinator.translate(
+            document: RichSourceDocument(
+                markdown: "Hello ![img-1](moepeek-attachment:img-1)",
+                attachments: [attachment.id: attachment]
+            )
+        )
+
+        let finishedSlot = "\(finishedProvider.id):test-model"
+        let streamingSlot = "\(streamingProvider.id):test-model"
+
+        completedContinuation.yield(.reasoning("done thinking"))
+        completedContinuation.yield(.content("你好"))
+        completedContinuation.finish()
+
+        inFlightContinuation.yield(.reasoning("still thinking"))
+        inFlightContinuation.yield(.content("部分"))
+
+        #expect(await eventually {
+            isCompleted(coordinator.providerStates[finishedSlot]) &&
+                coordinator.providerStates[streamingSlot] == .streaming(partial: "部分")
+        })
+
+        coordinator.dismiss()
+        #expect(coordinator.sourceText.isEmpty)
+        #expect(coordinator.sourceAttachments.isEmpty)
+        #expect(!coordinator.isRestoredSession)
+
+        let outcome = await coordinator.translateSmart()
+        #expect(outcome == .restoredLastResult)
+        #expect(coordinator.isRestoredSession)
+        #expect(coordinator.sourceText == "Hello ![img-1](moepeek-attachment:img-1)")
+        #expect(coordinator.sourceAttachments.isEmpty)
+        #expect(coordinator.providerStates[finishedSlot] == .completed(text: "你好"))
+        #expect(coordinator.providerReasoning[finishedSlot]?.text == "done thinking")
+        #expect(coordinator.providerReasoning[finishedSlot]?.duration != nil)
+        #expect(coordinator.providerStates[streamingSlot] == .awaitingUser)
+        #expect(coordinator.providerReasoning[streamingSlot] == nil)
+
+        // Turning the preference off clears the cached session and falls back to blank manual input.
+        coordinator.dismiss()
+        restoreEnabled = false
+        let disabledOutcome = await coordinator.translateSmart()
+        #expect(disabledOutcome == .manualInput)
+        #expect(!coordinator.isRestoredSession)
+        #expect(coordinator.sourceText.isEmpty)
+        #expect(coordinator.providerStates.isEmpty)
+    }
+
+    @Test func restoringFiltersOutDeletedProvidersAndCanReRunOnDemandSlot() async {
+        let prevCustom = Defaults[.customProviders]
+        let prevEnabled = Defaults[.enabledProviders]
+        let prevOrder = Defaults[.providerOrder]
+        let prevOnDemand = Defaults[.onDemandProviderIDs]
+        defer {
+            Defaults[.customProviders] = prevCustom
+            Defaults[.enabledProviders] = prevEnabled
+            Defaults[.providerOrder] = prevOrder
+            Defaults[.onDemandProviderIDs] = prevOnDemand
+        }
+
+        let recorder = ProviderCallRecorder()
+        let kept = RecordingProvider(id: "kept", recorder: recorder)
+        let customDef = CustomProviderDefinition(
+            name: "Temp Custom",
+            defaultBaseURL: "https://example.invalid/v1",
+            defaultModel: "gpt-4o-mini"
+        )
+        let preferences = ProviderTestPreferences(
+            enabled: ["kept", customDef.id],
+            onDemand: ["kept", customDef.id],
+            order: ["kept", customDef.id]
+        )
+        let registry = preferences.registry(providers: [kept])
+        registry.addCustomProvider(customDef)
+
+        let coordinator = TranslationCoordinator(
+            permissionManager: PermissionManager(),
+            registry: registry,
+            resolveSmart: { .manualInput },
+            restoresLastResultOnEmptySmart: { true }
+        )
+
+        coordinator.translate("hello")
+        #expect(coordinator.activeSlots.map(\.id) == ["kept", customDef.id])
+        #expect(coordinator.providerStates["kept"] == .awaitingUser)
+        coordinator.dismiss()
+
+        // Deleting the custom provider while the popup is closed removes it from restored slots.
+        registry.removeCustomProvider(id: customDef.id)
+
+        let restoredOutcome = await coordinator.translateSmart()
+        #expect(restoredOutcome == .restoredLastResult)
+        #expect(coordinator.isRestoredSession)
+        #expect(coordinator.activeSlots.map(\.id) == ["kept"])
+        #expect(coordinator.providerStates["kept"] == .awaitingUser)
+        #expect(coordinator.providerStates[customDef.id] == nil)
+
+        // Triggering the restored awaitingUser slot runs fresh work and clears isRestoredSession.
+        coordinator.translateProvider(kept)
+        #expect(!coordinator.isRestoredSession)
+        #expect(await eventually { isCompleted(coordinator.providerStates["kept"]) })
+        #expect(await recorder.count(for: "kept") == 1)
+
+        // Next dismiss persists the newly completed state.
+        coordinator.dismiss()
+        let secondRestore = await coordinator.translateSmart()
+        #expect(secondRestore == .restoredLastResult)
+        #expect(coordinator.providerStates["kept"] == .completed(text: "kept: hello"))
+    }
+
     private func eventually(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<100 {
             if condition() { return true }
@@ -293,7 +432,7 @@ private enum RecordingProviderError: Error {
 
 private struct ReasoningTestProvider: TranslationProvider {
     let stream: AsyncThrowingStream<TranslationStreamEvent, Error>
-    let id = "reasoning-test"
+    var id = "reasoning-test"
     let displayName = "Reasoning Test"
     let iconSystemName = "brain"
     let supportsStreaming = true
