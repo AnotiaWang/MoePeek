@@ -48,4 +48,13 @@ import Testing
         #expect(observedCancellation)
         #expect(waitCount == 2)
     }
+
+    @Test func sleepIgnoringCancellationCompletesEvenWhenCancelled() async {
+        let task = Task {
+            await ClipboardGrabber.sleepIgnoringCancellation(for: .milliseconds(5))
+            return true
+        }
+        task.cancel()
+        #expect(await task.value)
+    }
 }

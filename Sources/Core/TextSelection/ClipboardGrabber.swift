@@ -144,7 +144,7 @@ enum ClipboardGrabber {
         return changeCount() != previousCount
     }
 
-    private static func sleepIgnoringCancellation(for duration: Duration) async {
+    static func sleepIgnoringCancellation(for duration: Duration) async {
         await Task.detached {
             try? await Task.sleep(for: duration)
         }.value
