@@ -187,6 +187,10 @@ struct ProviderResultCard: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: CGFloat(fontSize - 2)))
                 .foregroundStyle(.green)
+        case .truncated:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: CGFloat(fontSize - 2)))
+                .foregroundStyle(.orange)
         case .error:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: CGFloat(fontSize - 2)))
@@ -233,26 +237,35 @@ struct ProviderResultCard: View {
             resultContent(partial, isCompleted: false)
         case let .completed(text):
             resultContent(text, isCompleted: true)
-        case let .error(message):
+        case let .truncated(partial):
             VStack(alignment: .leading, spacing: 4) {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.popup(name: fontName, size: CGFloat(fontSize)))
-                    .foregroundStyle(.red)
+                resultContent(partial, isCompleted: false)
+                translationIssue(TranslationError.outputTokenLimitReached.localizedDescription, color: .orange)
+            }
+        case let .error(message):
+            translationIssue(message, color: .red)
+        }
+    }
 
-                if let onRetry {
-                    HStack {
-                        Spacer()
-                        Button(action: onRetry) {
-                            Label("Retry", systemImage: "arrow.clockwise")
-                                .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+    private func translationIssue(_ message: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.popup(name: fontName, size: CGFloat(fontSize)))
+                .foregroundStyle(color)
+
+            if let onRetry {
+                HStack {
+                    Spacer()
+                    Button(action: onRetry) {
+                        Label("Retry", systemImage: "arrow.clockwise")
+                            .font(.popup(name: fontName, size: CGFloat(fontSize - 2)))
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
             }
-            .background { InteractiveMarker() }
         }
+        .background { InteractiveMarker() }
     }
 
     private func resultContent(_ text: String, isCompleted: Bool) -> some View {

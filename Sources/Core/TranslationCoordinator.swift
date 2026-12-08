@@ -28,6 +28,7 @@ final class TranslationCoordinator {
         case translating
         case streaming(partial: String)
         case completed(text: String)
+        case truncated(partial: String)
         case error(message: String)
     }
 
@@ -406,7 +407,7 @@ final class TranslationCoordinator {
         guard !providerStates.isEmpty else { return true }
         return providerStates.values.allSatisfy { state in
             switch state {
-            case .awaitingUser, .completed, .error: return true
+            case .awaitingUser, .completed, .truncated, .error: return true
             default: return false
             }
         }
@@ -473,8 +474,8 @@ final class TranslationCoordinator {
             providerReasoning[provider.id] = ProviderReasoning()
         }
 
+        var accumulated = ""
         do {
-            var accumulated = ""
             for try await event in provider.translateStream(text, from: sourceLang, to: targetLang) {
                 guard !Task.isCancelled, generation == translationGeneration else { return }
                 switch event {
@@ -499,6 +500,9 @@ final class TranslationCoordinator {
             } else {
                 providerStates[provider.id] = .completed(text: accumulated)
             }
+        } catch TranslationError.outputTokenLimitReached where !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !Task.isCancelled, generation == translationGeneration else { return }
+            providerStates[provider.id] = .truncated(partial: accumulated)
         } catch {
             guard !Task.isCancelled, generation == translationGeneration else { return }
             providerReasoning.removeValue(forKey: provider.id)
@@ -600,10 +604,10 @@ final class TranslationCoordinator {
     }
 }
 
-private extension TranslationCoordinator.ProviderState {
+extension TranslationCoordinator.ProviderState {
     var copyableText: String? {
         switch self {
-        case let .streaming(partial):
+        case let .streaming(partial), let .truncated(partial):
             partial
         case let .completed(text):
             text
@@ -612,8 +616,10 @@ private extension TranslationCoordinator.ProviderState {
         }
     }
 
-    var isError: Bool {
-        if case .error = self { return true }
-        return false
+    fileprivate var isError: Bool {
+        switch self {
+        case .error, .truncated: true
+        default: false
+        }
     }
 }

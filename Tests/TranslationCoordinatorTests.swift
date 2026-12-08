@@ -6,6 +6,33 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct TranslationCoordinatorTests {
+    @Test(arguments: ["Partial translation", ""])
+    func keepsTruncatedResultCopyableOnlyWhenTranslationArrived(partial: String) async {
+        let (stream, continuation) = AsyncThrowingStream<TranslationStreamEvent, Error>.makeStream()
+        let provider = ReasoningTestProvider(stream: stream)
+        let preferences = ProviderTestPreferences(enabled: [provider.id], onDemand: [], order: [provider.id])
+        let coordinator = TranslationCoordinator(
+            permissionManager: PermissionManager(),
+            registry: preferences.registry(providers: [provider])
+        )
+        let slot = "\(provider.id):test-model"
+        coordinator.translate("source")
+        continuation.yield(.reasoning("checking context"))
+        if !partial.isEmpty {
+            continuation.yield(.content(partial))
+        }
+        continuation.finish(throwing: TranslationError.outputTokenLimitReached)
+
+        #expect(await eventually { coordinator.allFinished })
+        if partial.isEmpty {
+            #expect(coordinator.providerStates[slot] == .error(message: TranslationError.outputTokenLimitReached.localizedDescription))
+            #expect(coordinator.providerStates[slot]?.copyableText == nil)
+        } else {
+            #expect(coordinator.providerStates[slot] == .truncated(partial: partial))
+            #expect(coordinator.providerStates[slot]?.copyableText == partial)
+        }
+    }
+
     @Test func reasoningStaysSeparateFromTheCopyableTranslation() async {
         let previousDisplay = Defaults[.reasoningDisplay]
         Defaults[.reasoningDisplay] = .status
