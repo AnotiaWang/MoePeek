@@ -54,7 +54,7 @@ security find-identity -v -p codesigning
 
 ## 通过 Git Tag 发版（推荐）
 
-推送 semver tag 即可触发 CI 自动构建、签名并发布。
+推送 semver tag 即可触发 CI 自动构建、签名并发布，不需要再手动运行 Release workflow。请选用高于已安装版本的版本号。
 
 ```bash
 # 1. 确保在 main 分支且代码最新
@@ -85,13 +85,14 @@ CI 会自动完成以下步骤：
 
 ## Sparkle 自动更新原理
 
-1. 应用的 `Info.plist` 中 `SUFeedURL` 指向：
+1. 本地构建默认使用下面的 `SUFeedURL`，也可在 `Configurations/Signing.xcconfig` 中覆盖 `SPARKLE_FEED_URL`：
    ```
-   https://github.com/cosZone/MoePeek/releases/latest/download/appcast.xml
+   https://github.com/AnotiaWang/MoePeek/releases/latest/download/appcast.xml
    ```
-2. GitHub 的 `releases/latest/download/{asset}` 会重定向到最新 **非 draft** release 的资源文件
-3. Sparkle 拉取 `appcast.xml`，比对版本号，如有更新则提示用户
-4. 用户直接从 GitHub Releases 下载 ZIP 安装
+2. Release workflow 根据运行所在的仓库设置应用的更新源，并将 appcast 里的 ZIP 下载链接指向同一仓库。
+3. 首次从该仓库的 GitHub Releases 下载并安装 ZIP 中的应用。已有的上游版本不会自动切换更新源；仍需手动安装一次。
+4. 推送更高版本的 tag 后，Sparkle 通过 `releases/latest/download/appcast.xml` 检查更新。该链接不包含草稿，且 feed 和 ZIP 必须能匿名下载；当前配置没有为私有仓库提供 GitHub 身份验证。
+5. 后续发版沿用同一 Sparkle 密钥对和稳定的 Apple 签名身份。
 
 ## 常见问题
 
@@ -110,7 +111,7 @@ CI 会自动完成以下步骤：
 ### Sparkle 未检测到更新
 
 - 确认 release 不是 draft（draft release 不包含在 `latest` 中）
-- 检查 `Project.swift` 中 `SUFeedURL` 是否指向正确的 URL
+- 检查已安装应用的 `Contents/Info.plist` 中 `SUFeedURL` 是否指向正确的仓库
 - 确认最新 release 中包含 `appcast.xml` 资源文件
 
 ### 更新后辅助功能/屏幕录制权限丢失

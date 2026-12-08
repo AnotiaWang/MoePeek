@@ -9,6 +9,7 @@ let project = Project(
                 "MoePeek needs accessibility access to read selected text.",
             "INFOPLIST_KEY_NSScreenCaptureUsageDescription":
                 "MoePeek needs screen capture for OCR translation.",
+            "SPARKLE_FEED_URL": "https://github.com/AnotiaWang/MoePeek/releases/latest/download/appcast.xml",
             "SWIFT_STRICT_CONCURRENCY": "complete",
         ],
         configurations: [
@@ -27,7 +28,7 @@ let project = Project(
                 "CFBundleDevelopmentRegion": "en",
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
-                "SUFeedURL": "https://github.com/cosZone/MoePeek/releases/latest/download/appcast.xml",
+                "SUFeedURL": "$(SPARKLE_FEED_URL)",
                 "SUPublicEDKey": "$(SPARKLE_ED_PUBLIC_KEY)",
                 "CFBundleURLTypes": [
                     [
