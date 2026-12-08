@@ -30,29 +30,46 @@ enum PopupPanelSizing {
 }
 
 struct PopupResizeStability {
-    private struct Growth {
+    enum Decision: Equatable {
+        case resize
+        case retry(at: ContinuousClock.Instant)
+        case keep
+    }
+
+    private struct Growth: Equatable {
         let from: NSRect
         let to: NSRect
         let generation: Int
-        let time: ContinuousClock.Instant
     }
 
     private var lastGrowth: Growth?
+    private var retryDeadline: ContinuousClock.Instant?
+    private var retriedGrowth: Growth?
 
-    mutating func allowsResize(from current: NSRect, to proposed: NSRect, generation: Int, now: ContinuousClock.Instant) -> Bool {
+    mutating func decision(from current: NSRect, to proposed: NSRect, generation: Int, now: ContinuousClock.Instant) -> Decision {
         if proposed.height > current.height + 0.5 {
-            lastGrowth = Growth(from: current, to: proposed, generation: generation, time: now)
+            let growth = Growth(from: current, to: proposed, generation: generation)
+            if retriedGrowth != growth { retriedGrowth = nil }
+            lastGrowth = growth
+            retryDeadline = now + .milliseconds(300)
         } else if proposed.height < current.height - 0.5,
                   let growth = lastGrowth,
                   growth.generation == generation,
                   current == growth.to,
                   abs(proposed.height - growth.from.height) <= 0.5,
-                  now - growth.time < .milliseconds(300) {
-            // Keep the taller fit when the next layout immediately returns to the pre-growth height.
-            return false
+                  let retryDeadline {
+            if now < retryDeadline {
+                // If the retry recreated the same cycle, don't start a repeating timer.
+                return retriedGrowth == growth ? .keep : .retry(at: retryDeadline)
+            }
+            retriedGrowth = growth
+            lastGrowth = nil
+            self.retryDeadline = nil
         } else {
             lastGrowth = nil
+            retryDeadline = nil
+            retriedGrowth = nil
         }
-        return true
+        return .resize
     }
 }

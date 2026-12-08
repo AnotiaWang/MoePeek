@@ -11,17 +11,20 @@ import Testing
         let now = ContinuousClock.now
         var stability = PopupResizeStability()
 
-        let firstGrowth = stability.allowsResize(from: small, to: tall, generation: 1, now: now)
-        #expect(firstGrowth)
-        let immediateShrink = stability.allowsResize(from: tall, to: small, generation: 1, now: now + .milliseconds(16))
-        #expect(!immediateShrink)
-        let laterShrink = stability.allowsResize(from: tall, to: small, generation: 1, now: now + .seconds(1))
-        #expect(laterShrink)
+        let firstGrowth = stability.decision(from: small, to: tall, generation: 1, now: now)
+        #expect(firstGrowth == .resize)
+        let deadline = now + .milliseconds(300)
+        let immediateShrink = stability.decision(from: tall, to: small, generation: 1, now: now + .milliseconds(16))
+        #expect(immediateShrink == .retry(at: deadline))
+        let shrinkAtDeadline = stability.decision(from: tall, to: small, generation: 1, now: deadline)
+        #expect(shrinkAtDeadline == .resize)
 
-        let secondGrowth = stability.allowsResize(from: small, to: tall, generation: 1, now: now + .seconds(2))
-        #expect(secondGrowth)
-        let newGenerationShrink = stability.allowsResize(from: tall, to: small, generation: 2, now: now + .milliseconds(2016))
-        #expect(newGenerationShrink)
+        let repeatedGrowth = stability.decision(from: small, to: tall, generation: 1, now: deadline)
+        #expect(repeatedGrowth == .resize)
+        let repeatedShrink = stability.decision(from: tall, to: small, generation: 1, now: deadline + .milliseconds(16))
+        #expect(repeatedShrink == .keep)
+        let newGenerationShrink = stability.decision(from: tall, to: small, generation: 2, now: deadline + .milliseconds(32))
+        #expect(newGenerationShrink == .resize)
     }
 
     @Test func allowsShrinkToADifferentHeight() {
@@ -31,10 +34,10 @@ import Testing
         let now = ContinuousClock.now
         var stability = PopupResizeStability()
 
-        let growth = stability.allowsResize(from: small, to: tall, generation: 1, now: now)
-        #expect(growth)
-        let shrink = stability.allowsResize(from: tall, to: medium, generation: 1, now: now + .milliseconds(16))
-        #expect(shrink)
+        let growth = stability.decision(from: small, to: tall, generation: 1, now: now)
+        #expect(growth == .resize)
+        let shrink = stability.decision(from: tall, to: medium, generation: 1, now: now + .milliseconds(16))
+        #expect(shrink == .resize)
     }
 
     @Test func roundsUpFractionalFitAndSettlesAtTheSameHeight() {
