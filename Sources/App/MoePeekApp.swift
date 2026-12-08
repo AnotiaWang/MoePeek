@@ -19,6 +19,7 @@ struct MoePeekApp: App {
             menuBarLabel
                 // `.id` forces the label to rebuild when the user replaces the custom icon file.
                 .id(customIconRevision)
+                .accessibilityLabel("MoePeek")
         }
     }
 

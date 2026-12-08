@@ -27,7 +27,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                 self?.closeWindow()
             }
         )
-        presentWindow(contentView: onboardingView, size: NSSize(width: 380, height: 480))
+        presentWindow(contentView: onboardingView, size: NSSize(width: 420, height: 520))
     }
 
     func showPermissionRecovery() {
@@ -37,10 +37,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                 self?.closeWindow()
             }
         )
-        presentWindow(contentView: recoveryView, size: NSSize(width: 380, height: 320))
+        presentWindow(contentView: recoveryView, size: NSSize(width: 420, height: 360))
     }
 
     func closeWindow() {
+        permissionManager.stopPolling()
         restorePolicyIfNeeded()
         window?.contentView = nil
         window?.close()
@@ -52,6 +53,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     nonisolated func windowWillClose(_: Notification) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.permissionManager.stopPolling()
             self.restorePolicyIfNeeded()
             self.window?.contentView = nil
             self.window = nil
@@ -61,6 +63,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     // MARK: - Private
 
     private func presentWindow(contentView: some View, size: NSSize) {
+        permissionManager.refreshStatus()
+        if !permissionManager.allPermissionsGranted {
+            permissionManager.startPolling()
+        }
+
         if let window, window.isVisible {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -77,15 +84,18 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         let hostingView = NSHostingView(rootView: contentView)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "MoePeek"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
         window.contentView = hostingView
         window.center()
         window.isReleasedWhenClosed = false
-        window.level = .floating
+        window.level = .normal
         window.delegate = self
         self.window = window
 

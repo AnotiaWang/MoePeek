@@ -17,8 +17,22 @@ final class PermissionManager: PermissionChecking {
     }
 
     init() {
-        isAccessibilityGranted = AXIsProcessTrusted()
-        isScreenRecordingGranted = CGPreflightScreenCaptureAccess()
+        refreshStatus()
+    }
+
+    /// Refresh both permission states immediately from the system.
+    func refreshStatus() {
+        let accessibility = AXIsProcessTrusted()
+        let screenRecording = CGPreflightScreenCaptureAccess()
+        if accessibility != isAccessibilityGranted {
+            isAccessibilityGranted = accessibility
+        }
+        if screenRecording != isScreenRecordingGranted {
+            isScreenRecordingGranted = screenRecording
+        }
+        if allPermissionsGranted {
+            stopPolling()
+        }
     }
 
     /// Prompt the system accessibility permission dialog.
@@ -55,18 +69,7 @@ final class PermissionManager: PermissionChecking {
         guard pollTimer == nil else { return }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
-                let accessibility = AXIsProcessTrusted()
-                let screenRecording = CGPreflightScreenCaptureAccess()
-                if accessibility != self.isAccessibilityGranted {
-                    self.isAccessibilityGranted = accessibility
-                }
-                if screenRecording != self.isScreenRecordingGranted {
-                    self.isScreenRecordingGranted = screenRecording
-                }
-                if self.allPermissionsGranted {
-                    self.stopPolling()
-                }
+                self?.refreshStatus()
             }
         }
     }
