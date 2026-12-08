@@ -6,6 +6,29 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct PopupPanelLayoutTests {
+    @Test func clickInReasoningPopoverOrChildWindowIsNotOutside() throws {
+        let panel = PopupPanel(contentRect: NSRect(x: 20, y: 20, width: 450, height: 350))
+        let popover = NSPanel(contentRect: NSRect(x: 500, y: 20, width: 320, height: 180),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        let monitor = PopupDismissMonitor(panel: panel, onDismiss: {})
+        defer {
+            popover.orderOut(nil)
+            panel.orderOut(nil)
+        }
+        #expect(monitor.isOutsideClick(in: popover, at: .zero))
+
+        let marker = ReasoningPopoverWindowView(panel: panel)
+        try #require(popover.contentView).addSubview(marker)
+        #expect(!monitor.isOutsideClick(in: popover, at: .zero))
+        marker.removeFromSuperview()
+        #expect(monitor.isOutsideClick(in: popover, at: .zero))
+
+        panel.addChildWindow(popover, ordered: .above)
+        #expect(!monitor.isOutsideClick(in: popover, at: .zero))
+        panel.removeChildWindow(popover)
+        #expect(monitor.isOutsideClick(in: nil, at: .zero))
+    }
+
     @Test(arguments: [200, 350, 500], [12, 13, 16, 20])
     func longTextLayoutSettles(baselineHeight: Int, fontSize: Int) async throws {
         let preferences = LayoutTestPreferences(height: baselineHeight, fontSize: fontSize)

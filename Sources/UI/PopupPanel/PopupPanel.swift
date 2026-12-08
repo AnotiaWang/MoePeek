@@ -20,6 +20,7 @@ enum PopupPanelViewIdentifier {
 
 /// A floating, non-activating panel for showing translation results near the cursor.
 final class PopupPanel: NSPanel {
+    let reasoningPopoverWindows = NSHashTable<NSWindow>.weakObjects()
     var onCopyResultShortcut: ((Int) -> Bool)?
     var onSwapLanguagesShortcut: ((NSEvent) -> Bool)?
 

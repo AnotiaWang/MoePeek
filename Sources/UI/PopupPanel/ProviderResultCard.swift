@@ -1,3 +1,4 @@
+import AppKit
 import Defaults
 import SwiftUI
 
@@ -24,6 +25,7 @@ struct ProviderResultCard: View {
     @Default(.reasoningDisplay) private var reasoningDisplay
     @State private var showsFullReasoning = false
     @Environment(\.ttsCoordinator) private var ttsCoordinator
+    @Environment(\.popupPanel) private var popupPanel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -151,6 +153,7 @@ struct ProviderResultCard: View {
                         .padding()
                 }
                 .frame(width: 320, height: 180)
+                .background { ReasoningPopoverWindowMarker(panel: popupPanel) }
             }
         } else {
             label.foregroundStyle(.secondary)
@@ -331,4 +334,33 @@ struct ProviderResultCard: View {
         }
         .background { InteractiveMarker() }
     }
+}
+
+private struct ReasoningPopoverWindowMarker: NSViewRepresentable {
+    let panel: PopupPanel?
+
+    func makeNSView(context: Context) -> ReasoningPopoverWindowView {
+        ReasoningPopoverWindowView(panel: panel)
+    }
+
+    func updateNSView(_ nsView: ReasoningPopoverWindowView, context: Context) {}
+}
+
+final class ReasoningPopoverWindowView: NSView {
+    private weak var panel: PopupPanel?
+
+    init(panel: PopupPanel?) {
+        self.panel = panel
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window { panel?.reasoningPopoverWindows.remove(window) }
+        if let newWindow, newWindow !== panel { panel?.reasoningPopoverWindows.add(newWindow) }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
