@@ -1,6 +1,27 @@
 import Defaults
 import SwiftUI
 
+struct ReasoningEffortPicker: View {
+    @Default private var effort: ReasoningEffort
+
+    init(key: Defaults.Key<ReasoningEffort>) {
+        _effort = Default(key)
+    }
+
+    var body: some View {
+        Picker("Reasoning Effort", selection: $effort) {
+            Text("Default").tag(ReasoningEffort.default)
+            Text("Minimal").tag(ReasoningEffort.minimal)
+            Text("Low").tag(ReasoningEffort.low)
+            Text("Medium").tag(ReasoningEffort.medium)
+            Text("High").tag(ReasoningEffort.high)
+        }
+        Text("Use a non-default effort only if all selected models support it.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+}
+
 /// Reusable OpenAI-compatible provider settings.
 /// - `compact: false` (default): renders the full Anthropic-style Form with separate sections
 ///   for API config, parallel models, system prompt, and an optional external link.
@@ -67,6 +88,7 @@ struct OpenAIConfigFields: View {
             Form {
                 Section("API Configuration") {
                     apiConfigurationSection
+                    ReasoningEffortPicker(key: provider.reasoningEffortKey)
                 }
 
                 Section("Parallel Models") {

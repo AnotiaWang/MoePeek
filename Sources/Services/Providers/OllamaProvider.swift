@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Ollama local LLM provider. Uses Ollama's native API for model listing
 /// and OpenAI-compatible endpoint for translation.
-struct OllamaProvider: ParallelModelProvider {
+struct OllamaProvider: ReasoningTranslationProvider {
     let id = "ollama"
     let displayName = "Ollama"
     let iconAssetName: String? = "Ollama"
@@ -32,7 +32,7 @@ struct OllamaProvider: ParallelModelProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         translateStream(text, from: sourceLang, to: targetLang, model: Defaults[modelKey])
     }
 
@@ -41,7 +41,7 @@ struct OllamaProvider: ParallelModelProvider {
         from sourceLang: String?,
         to targetLang: String,
         model: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 let baseURL = resolvedBaseURL
@@ -59,17 +59,11 @@ struct OllamaProvider: ParallelModelProvider {
 
                     let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
 
-                    let body: [String: Any] = [
-                        "model": model,
-                        "stream": true,
-                        "messages": [
-                            ["role": "system", "content": systemPrompt],
-                            ["role": "user", "content": text],
-                        ],
-                    ]
+                    let effort = Defaults[reasoningEffortKey]
+                    let body = openAIChatBody(model: model, systemPrompt: systemPrompt, text: text, effort: effort)
 
                     var request = URLRequest(url: url)
-                    request.timeoutInterval = 60
+                    request.timeoutInterval = effort.timeout(default: 60)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -104,6 +98,7 @@ struct OllamaProvider: ParallelModelProvider {
             modelKey: modelKey,
             enabledModelsKey: enabledModelsKey,
             systemPromptKey: systemPromptKey,
+            reasoningEffortKey: reasoningEffortKey,
             fetchModels: fetchModels
         ))
     }
@@ -143,4 +138,3 @@ private struct OllamaTagsResponse: Decodable {
         let name: String
     }
 }
-

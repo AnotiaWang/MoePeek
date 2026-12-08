@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// A parameterized provider for any OpenAI-compatible API (OpenAI, DeepSeek, etc.).
-struct OpenAICompatibleProvider: ParallelModelProvider {
+struct OpenAICompatibleProvider: ReasoningTranslationProvider {
     let id: String
     let displayName: String
     let iconSystemName: String
@@ -27,7 +27,7 @@ struct OpenAICompatibleProvider: ParallelModelProvider {
     let guideURL: String?
 
     /// All UserDefaults suffixes used by this provider type.
-    private static let defaultsSuffixes = ["baseURL", "apiKey", "model", "enabledModels", "systemPrompt"]
+    private static let defaultsSuffixes = ["baseURL", "apiKey", "model", "enabledModels", "systemPrompt", "reasoningEffort"]
 
     /// Remove all UserDefaults keys associated with the given provider id.
     /// Uses `UserDefaults.standard` directly because the Defaults library
@@ -88,7 +88,7 @@ struct OpenAICompatibleProvider: ParallelModelProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         translateStream(text, from: sourceLang, to: targetLang, model: Defaults[modelKey])
     }
 
@@ -97,7 +97,7 @@ struct OpenAICompatibleProvider: ParallelModelProvider {
         from sourceLang: String?,
         to targetLang: String,
         model: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -132,17 +132,11 @@ struct OpenAICompatibleProvider: ParallelModelProvider {
 
         let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
 
-        let body: [String: Any] = [
-            "model": model,
-            "stream": true,
-            "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": text],
-            ],
-        ]
+        let effort = Defaults[reasoningEffortKey]
+        let body = openAIChatBody(model: model, systemPrompt: systemPrompt, text: text, effort: effort)
 
         var request = URLRequest(url: url)
-        request.timeoutInterval = 30
+        request.timeoutInterval = effort.timeout(default: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")

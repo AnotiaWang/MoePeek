@@ -223,6 +223,7 @@ struct PopupView: View {
                                     provider: provider,
                                     state: state,
                                     targetLanguage: targetLang,
+                                    reasoning: coordinator.providerReasoning[provider.id],
                                     isExpanded: expandedBinding(for: provider.id),
                                     isCopyFeedbackActive: coordinator.copiedProviderID == provider.id,
                                     copyFeedbackGeneration: coordinator.copyFeedbackGeneration,

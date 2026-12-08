@@ -45,16 +45,9 @@ final class PopupDismissMonitor {
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] event in
             guard let self else { return event }
-            // Only dismiss if click is outside the panel
-            let clickLocation = event.locationInWindow
-            if event.window !== self.panel {
-                Task { @MainActor in
-                    self.dismissForOutsideClick()
-                }
-            } else if let contentView = self.panel.contentView,
-                      !contentView.frame.contains(clickLocation) {
-                Task { @MainActor in
-                    self.dismissForOutsideClick()
+            if self.isOutsideClick(in: event.window, at: event.locationInWindow) {
+                Task { @MainActor [weak self] in
+                    self?.dismissForOutsideClick()
                 }
             }
             return event
@@ -69,6 +62,20 @@ final class PopupDismissMonitor {
             }
             return event
         }
+    }
+
+    func isOutsideClick(in window: NSWindow?, at location: NSPoint) -> Bool {
+        if window === panel {
+            return panel.contentView.map { !$0.frame.contains(location) } ?? false
+        }
+        var candidate = window
+        while let window = candidate {
+            if window === panel || (panel as? PopupPanel)?.reasoningPopoverWindows.contains(window) == true {
+                return false
+            }
+            candidate = window.parent
+        }
+        return true
     }
 
     private func dismissForOutsideClick() {

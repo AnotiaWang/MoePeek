@@ -20,6 +20,7 @@ struct LocalLLMSettingsView: View {
     let modelKey: Defaults.Key<String>
     let enabledModelsKey: Defaults.Key<Set<String>>
     let systemPromptKey: Defaults.Key<String>
+    let reasoningEffortKey: Defaults.Key<ReasoningEffort>
     let fetchModelsFromProvider: () async throws -> [String]
 
     @State private var availableModels: [String] = []
@@ -42,6 +43,7 @@ struct LocalLLMSettingsView: View {
         modelKey: Defaults.Key<String>,
         enabledModelsKey: Defaults.Key<Set<String>>,
         systemPromptKey: Defaults.Key<String>,
+        reasoningEffortKey: Defaults.Key<ReasoningEffort>,
         fetchModels: @escaping () async throws -> [String]
     ) {
         self.config = config
@@ -49,6 +51,7 @@ struct LocalLLMSettingsView: View {
         self.modelKey = modelKey
         self.enabledModelsKey = enabledModelsKey
         self.systemPromptKey = systemPromptKey
+        self.reasoningEffortKey = reasoningEffortKey
         self.fetchModelsFromProvider = fetchModels
         self._baseURLText = State(initialValue: Defaults[baseURLKey])
         self._modelText = State(initialValue: Defaults[modelKey])
@@ -78,6 +81,7 @@ struct LocalLLMSettingsView: View {
         Form {
             Section("API Configuration") {
                 apiConfigurationSection
+                ReasoningEffortPicker(key: reasoningEffortKey)
             }
 
             Section("Parallel Models") {

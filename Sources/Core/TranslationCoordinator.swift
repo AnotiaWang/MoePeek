@@ -28,7 +28,14 @@ final class TranslationCoordinator {
         case translating
         case streaming(partial: String)
         case completed(text: String)
+        case truncated(partial: String)
         case error(message: String)
+    }
+
+    struct ProviderReasoning: Equatable {
+        let startedAt = Date()
+        var duration: TimeInterval?
+        var text = ""
     }
 
     private(set) var phase: Phase = .idle
@@ -38,6 +45,7 @@ final class TranslationCoordinator {
     private(set) var detectedLanguage: String?
     private(set) var targetLanguage: String = ""
     private(set) var providerStates: [String: ProviderState] = [:]
+    private(set) var providerReasoning: [String: ProviderReasoning] = [:]
     /// Setting a non-nil error also auto-unpins, so an error never appears in a frozen pinned panel.
     private(set) var globalError: String? {
         didSet {
@@ -399,7 +407,7 @@ final class TranslationCoordinator {
         guard !providerStates.isEmpty else { return true }
         return providerStates.values.allSatisfy { state in
             switch state {
-            case .awaitingUser, .completed, .error: return true
+            case .awaitingUser, .completed, .truncated, .error: return true
             default: return false
             }
         }
@@ -462,24 +470,42 @@ final class TranslationCoordinator {
         }
         guard !Task.isCancelled, generation == translationGeneration else { return }
         providerStates[provider.id] = .translating
+        if provider.supportsReasoning, Defaults[.reasoningDisplay] != .off {
+            providerReasoning[provider.id] = ProviderReasoning()
+        }
 
+        var accumulated = ""
         do {
-            var accumulated = ""
-            for try await chunk in provider.translateStream(text, from: sourceLang, to: targetLang) {
+            for try await event in provider.translateStream(text, from: sourceLang, to: targetLang) {
                 guard !Task.isCancelled, generation == translationGeneration else { return }
-                accumulated += chunk
-                providerStates[provider.id] = .streaming(partial: accumulated)
+                switch event {
+                case let .reasoning(text):
+                    providerReasoning[provider.id]?.text += text
+                case let .content(text):
+                    guard !text.isEmpty else { continue }
+                    if let startedAt = providerReasoning[provider.id]?.startedAt,
+                       providerReasoning[provider.id]?.duration == nil {
+                        providerReasoning[provider.id]?.duration = max(0, Date().timeIntervalSince(startedAt))
+                    }
+                    accumulated += text
+                    providerStates[provider.id] = .streaming(partial: accumulated)
+                }
             }
 
             guard !Task.isCancelled, generation == translationGeneration else { return }
 
             if accumulated.isEmpty {
+                providerReasoning.removeValue(forKey: provider.id)
                 providerStates[provider.id] = .error(message: String(localized: "Translation returned empty result"))
             } else {
                 providerStates[provider.id] = .completed(text: accumulated)
             }
+        } catch TranslationError.outputTokenLimitReached where !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !Task.isCancelled, generation == translationGeneration else { return }
+            providerStates[provider.id] = .truncated(partial: accumulated)
         } catch {
             guard !Task.isCancelled, generation == translationGeneration else { return }
+            providerReasoning.removeValue(forKey: provider.id)
             providerStates[provider.id] = .error(message: error.localizedDescription)
         }
     }
@@ -489,6 +515,7 @@ final class TranslationCoordinator {
             task.cancel()
         }
         activeTasks.removeAll()
+        providerReasoning.removeAll()
     }
 
     private func showCopyFeedback(forProviderID providerID: String) {
@@ -577,10 +604,10 @@ final class TranslationCoordinator {
     }
 }
 
-private extension TranslationCoordinator.ProviderState {
+extension TranslationCoordinator.ProviderState {
     var copyableText: String? {
         switch self {
-        case let .streaming(partial):
+        case let .streaming(partial), let .truncated(partial):
             partial
         case let .completed(text):
             text
@@ -589,8 +616,10 @@ private extension TranslationCoordinator.ProviderState {
         }
     }
 
-    var isError: Bool {
-        if case .error = self { return true }
-        return false
+    fileprivate var isError: Bool {
+        switch self {
+        case .error, .truncated: true
+        default: false
+        }
     }
 }

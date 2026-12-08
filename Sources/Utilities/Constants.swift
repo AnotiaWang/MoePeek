@@ -92,6 +92,10 @@ enum TextDetectionMode: String, CaseIterable, Defaults.Serializable {
 
 // MARK: - Result View Mode
 
+enum ReasoningDisplay: String, Defaults.Serializable {
+    case off, status, livePreview
+}
+
 enum ResultViewMode: String, Defaults.Serializable {
     case rendered
     case source
@@ -338,6 +342,7 @@ extension Defaults.Keys {
     static let popupDefaultHeight = Key<Int>("popupDefaultHeight", default: 350)
     static let popupInputHeight = Key<Int>("popupInputHeight", default: 48)
     static let popupFontSize = Key<Int>("popupFontSize", default: 12)
+    static let reasoningDisplay = Key<ReasoningDisplay>("reasoningDisplay", default: .status)
     static let popupFontName = Key<String>("popupFontName", default: "")
 
     // Markdown rendering of translation results

@@ -6,6 +6,29 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct PopupPanelLayoutTests {
+    @Test func clickInReasoningPopoverOrChildWindowIsNotOutside() throws {
+        let panel = PopupPanel(contentRect: NSRect(x: 20, y: 20, width: 450, height: 350))
+        let popover = NSPanel(contentRect: NSRect(x: 500, y: 20, width: 320, height: 180),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        let monitor = PopupDismissMonitor(panel: panel, onDismiss: {})
+        defer {
+            popover.orderOut(nil)
+            panel.orderOut(nil)
+        }
+        #expect(monitor.isOutsideClick(in: popover, at: .zero))
+
+        let marker = ReasoningPopoverWindowView(panel: panel)
+        try #require(popover.contentView).addSubview(marker)
+        #expect(!monitor.isOutsideClick(in: popover, at: .zero))
+        marker.removeFromSuperview()
+        #expect(monitor.isOutsideClick(in: popover, at: .zero))
+
+        panel.addChildWindow(popover, ordered: .above)
+        #expect(!monitor.isOutsideClick(in: popover, at: .zero))
+        panel.removeChildWindow(popover)
+        #expect(monitor.isOutsideClick(in: nil, at: .zero))
+    }
+
     @Test(arguments: [200, 350, 500], [12, 13, 16, 20])
     func longTextLayoutSettles(baselineHeight: Int, fontSize: Int) async throws {
         let preferences = LayoutTestPreferences(height: baselineHeight, fontSize: fontSize)
@@ -53,7 +76,7 @@ struct PopupPanelLayoutTests {
     @Test func streamingResultsRespectManualResize() async throws {
         let preferences = LayoutTestPreferences(height: 350, fontSize: 12)
         defer { preferences.restore() }
-        let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+        let (stream, continuation) = AsyncThrowingStream<TranslationStreamEvent, Error>.makeStream()
         defer { continuation.finish() }
         let coordinator = makeCoordinator(provider: LayoutTestProvider(stream: stream))
         coordinator.translate("Short source")
@@ -68,13 +91,13 @@ struct PopupPanelLayoutTests {
         panel.isUserResizing = true
         let manualFrame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - 220, width: 450, height: 220)
         panel.setFrame(manualFrame, display: true)
-        continuation.yield(longText)
+        continuation.yield(.content(longText))
         try await Task.sleep(for: .milliseconds(100))
         #expect(panel.frame == manualFrame)
 
         panel.manualResizeGeneration = coordinator.translationGeneration
         panel.isUserResizing = false
-        continuation.yield(longText + "\n" + longText)
+        continuation.yield(.content(longText + "\n" + longText))
         continuation.finish()
         try await Task.sleep(for: .milliseconds(100))
         #expect(coordinator.allFinished)
@@ -161,7 +184,7 @@ private final class ResizeProbe {
 }
 
 private struct LayoutTestProvider: TranslationProvider {
-    var stream: AsyncThrowingStream<String, Error>?
+    var stream: AsyncThrowingStream<TranslationStreamEvent, Error>?
     let id = "layout-test"
     let displayName = "Layout Test"
     let iconSystemName = "character.bubble"
@@ -169,10 +192,10 @@ private struct LayoutTestProvider: TranslationProvider {
     let isAvailable = true
     @MainActor var isConfigured: Bool { true }
 
-    func translateStream(_ text: String, from sourceLang: String?, to targetLang: String) -> AsyncThrowingStream<String, Error> {
+    func translateStream(_ text: String, from sourceLang: String?, to targetLang: String) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         if let stream { return stream }
         return AsyncThrowingStream { continuation in
-            continuation.yield(text)
+            continuation.yield(.content(text))
             continuation.finish()
         }
     }

@@ -8,7 +8,7 @@ import SwiftUI
 /// - System prompt as top-level `system` field (not in messages array)
 /// - `max_tokens` is required
 /// - Different SSE event format
-struct AnthropicProvider: ParallelModelProvider {
+struct AnthropicProvider: ReasoningTranslationProvider {
     static let apiVersion = "2023-06-01"
 
     let id = "anthropic"
@@ -39,7 +39,7 @@ struct AnthropicProvider: ParallelModelProvider {
         _ text: String,
         from sourceLang: String?,
         to targetLang: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         translateStream(text, from: sourceLang, to: targetLang, model: Defaults[modelKey])
     }
 
@@ -48,7 +48,7 @@ struct AnthropicProvider: ParallelModelProvider {
         from sourceLang: String?,
         to targetLang: String,
         model: String
-    ) -> AsyncThrowingStream<String, Error> {
+    ) -> AsyncThrowingStream<TranslationStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -82,20 +82,11 @@ struct AnthropicProvider: ParallelModelProvider {
         }
 
         let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
-        let maxTokens = Defaults[maxTokensKey]
-
-        let body: [String: Any] = [
-            "model": model,
-            "max_tokens": maxTokens,
-            "stream": true,
-            "system": systemPrompt,
-            "messages": [
-                ["role": "user", "content": text],
-            ],
-        ]
+        let effort = Defaults[reasoningEffortKey]
+        let body = Self.requestBody(model: model, systemPrompt: systemPrompt, text: text, maxTokens: Defaults[maxTokensKey], effort: effort)
 
         var request = URLRequest(url: url)
-        request.timeoutInterval = 30
+        request.timeoutInterval = effort.timeout(default: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -104,11 +95,52 @@ struct AnthropicProvider: ParallelModelProvider {
         return request
     }
 
-    /// Parse Anthropic SSE stream format and yield text deltas.
+    static func requestBody(model: String, systemPrompt: String, text: String, maxTokens: Int, effort: ReasoningEffort) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": model,
+            "max_tokens": maxTokens,
+            "stream": true,
+            "system": systemPrompt,
+            "messages": [["role": "user", "content": text]],
+        ]
+        if let budget = effort.anthropicBudget {
+            let limit = outputTokenLimit(model: model)
+            body["max_tokens"] = min(max(maxTokens, 1), limit - budget) + budget
+            if supportsAdaptiveThinking(model: model) {
+                body["thinking"] = ["type": "adaptive", "display": "summarized"]
+                body["output_config"] = ["effort": effort == .minimal ? ReasoningEffort.low.rawValue : effort.rawValue]
+            } else {
+                body["thinking"] = ["type": "enabled", "budget_tokens": budget]
+            }
+        }
+        return body
+    }
+
+    private static func outputTokenLimit(model: String) -> Int {
+        if supportsAdaptiveThinking(model: model) { return 128_000 }
+        let parts = model.lowercased().split(separator: "-")
+        if parts.starts(with: ["claude", "opus", "4"]), parts.count == 3 || parts[3] != "5" {
+            return 32_000
+        }
+        return 64_000
+    }
+
+    private static func supportsAdaptiveThinking(model: String) -> Bool {
+        let parts = model.lowercased().split(separator: "-")
+        guard parts.count >= 3, parts[0] == "claude" else { return false }
+        if parts[1] == "mythos", parts[2] == "preview" { return true }
+        guard let major = Int(parts[2]), ["opus", "sonnet", "haiku", "fable", "mythos"].contains(parts[1]) else {
+            return false
+        }
+        if major >= 5 { return true }
+        return major == 4 && ["opus", "sonnet"].contains(parts[1])
+            && parts.count >= 4 && (6...99).contains(Int(parts[3]) ?? 0)
+    }
+
     private func streamAnthropicSSE(
         _ bytes: URLSession.AsyncBytes,
         response: URLResponse,
-        to continuation: AsyncThrowingStream<String, Error>.Continuation
+        to continuation: AsyncThrowingStream<TranslationStreamEvent, Error>.Continuation
     ) async throws {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw TranslationError.invalidResponse
@@ -142,27 +174,29 @@ struct AnthropicProvider: ParallelModelProvider {
 
             switch event.type {
             case "content_block_delta":
-                if let delta = event.delta, delta.type == "text_delta", let text = delta.text {
-                    continuation.yield(text)
+                if let translationEvent = event.translationEvent {
+                    continuation.yield(translationEvent)
                 }
             case "message_stop":
                 return
+            case "message_delta":
+                try event.validateStopReason()
             case "error":
                 if let error = event.error {
                     throw TranslationError.apiError(statusCode: 0, message: error.message)
                 }
             default:
-                // message_start, content_block_start, content_block_stop, message_delta, ping — skip
+                // message_start, content_block_start, content_block_stop, ping — skip
                 continue
             }
         }
     }
 }
 
-// MARK: - Anthropic SSE Decodable Types (private to this file)
+// MARK: - Anthropic SSE Decodable Types
 
 /// Unified Anthropic SSE event with optional fields for different event types.
-private struct AnthropicSSEEvent: Decodable {
+struct AnthropicSSEEvent: Decodable {
     let type: String
     let delta: Delta?
     let error: ErrorDetail?
@@ -170,6 +204,28 @@ private struct AnthropicSSEEvent: Decodable {
     struct Delta: Decodable {
         let type: String?
         let text: String?
+        let thinking: String?
+        let stopReason: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case type, text, thinking
+            case stopReason = "stop_reason"
+        }
+    }
+
+    func validateStopReason() throws {
+        if delta?.stopReason == "max_tokens" {
+            throw TranslationError.outputTokenLimitReached
+        }
+    }
+
+    var translationEvent: TranslationStreamEvent? {
+        guard type == "content_block_delta", let delta else { return nil }
+        switch delta.type {
+        case "text_delta": return delta.text.flatMap { $0.isEmpty ? nil : .content($0) }
+        case "thinking_delta": return delta.thinking.flatMap { $0.isEmpty ? nil : .reasoning($0) }
+        default: return nil
+        }
     }
 
     struct ErrorDetail: Decodable {
@@ -177,4 +233,3 @@ private struct AnthropicSSEEvent: Decodable {
         let message: String
     }
 }
-
