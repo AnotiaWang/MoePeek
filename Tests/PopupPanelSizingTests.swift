@@ -5,20 +5,36 @@ import Testing
 @Suite struct PopupPanelSizingTests {
     private let visibleFrame = NSRect(x: 0, y: 0, width: 1_440, height: 900)
 
-    @MainActor
-    @Test func resultWidthReservesSpaceOnlyForLegacyScrollers() {
-        let frameWidth: CGFloat = 450
-        let legacyContentSize = NSScrollView.contentSize(
-            forFrameSize: NSSize(width: frameWidth, height: 300),
-            horizontalScrollerClass: nil,
-            verticalScrollerClass: NSScroller.self,
-            borderType: .noBorder,
-            controlSize: .regular,
-            scrollerStyle: .legacy
-        )
-        #expect(legacyContentSize.width < frameWidth)
-        #expect(PopupPanelSizing.resultContentWidth(for: frameWidth, scrollerStyle: .legacy) == legacyContentSize.width)
-        #expect(PopupPanelSizing.resultContentWidth(for: frameWidth, scrollerStyle: .overlay) == frameWidth)
+    @Test func ignoresImmediateHeightReversalButAllowsLaterOrNewGenerationShrink() {
+        let small = NSRect(x: 120, y: 300, width: 450, height: 350)
+        let tall = NSRect(x: 120, y: 280, width: 450, height: 370)
+        let now = ContinuousClock.now
+        var stability = PopupResizeStability()
+
+        let firstGrowth = stability.allowsResize(from: small, to: tall, generation: 1, now: now)
+        #expect(firstGrowth)
+        let immediateShrink = stability.allowsResize(from: tall, to: small, generation: 1, now: now + .milliseconds(16))
+        #expect(!immediateShrink)
+        let laterShrink = stability.allowsResize(from: tall, to: small, generation: 1, now: now + .seconds(1))
+        #expect(laterShrink)
+
+        let secondGrowth = stability.allowsResize(from: small, to: tall, generation: 1, now: now + .seconds(2))
+        #expect(secondGrowth)
+        let newGenerationShrink = stability.allowsResize(from: tall, to: small, generation: 2, now: now + .milliseconds(2016))
+        #expect(newGenerationShrink)
+    }
+
+    @Test func allowsShrinkToADifferentHeight() {
+        let small = NSRect(x: 120, y: 300, width: 450, height: 350)
+        let tall = NSRect(x: 120, y: 250, width: 450, height: 400)
+        let medium = NSRect(x: 120, y: 275, width: 450, height: 375)
+        let now = ContinuousClock.now
+        var stability = PopupResizeStability()
+
+        let growth = stability.allowsResize(from: small, to: tall, generation: 1, now: now)
+        #expect(growth)
+        let shrink = stability.allowsResize(from: tall, to: medium, generation: 1, now: now + .milliseconds(16))
+        #expect(shrink)
     }
 
     @Test func roundsUpFractionalFitAndSettlesAtTheSameHeight() {

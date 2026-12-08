@@ -13,6 +13,7 @@ final class PopupPanelController {
     private var panelMoveObserver: NSObjectProtocol?
     private var resultLayout = PopupResultLayout()
     private var resizeTask: Task<Void, Never>?
+    private var resizeStability = PopupResizeStability()
 
     private let coordinator: TranslationCoordinator
     private let ttsCoordinator: TTSCoordinator?
@@ -127,6 +128,7 @@ final class PopupPanelController {
         // avoiding stale @Observable state from previous translation sessions.
         panel = nil
         resultLayout = PopupResultLayout()
+        resizeStability = PopupResizeStability()
         coordinator.dismiss()
         onDismiss?()
 
@@ -237,6 +239,12 @@ final class PopupPanelController {
         guard abs(frame.height - panel.frame.height) > 0.5
             || abs(frame.origin.y - panel.frame.origin.y) > 0.5
         else { return }
+        guard resizeStability.allowsResize(
+            from: panel.frame,
+            to: frame,
+            generation: coordinator.translationGeneration,
+            now: .now
+        ) else { return }
         if abs(frame.origin.y - panel.frame.origin.y) > 0.5 {
             panel.suppressNextMoveSave += 1
         }
