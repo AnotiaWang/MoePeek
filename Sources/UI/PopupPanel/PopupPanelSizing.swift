@@ -7,6 +7,12 @@ struct PopupResultLayout: Equatable {
 }
 
 enum PopupPanelSizing {
+    @MainActor
+    static func resultContentWidth(for viewportWidth: CGFloat, scrollerStyle: NSScroller.Style) -> CGFloat {
+        let gutter = scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return max(viewportWidth - gutter, 0)
+    }
+
     static func frameToFit(
         currentFrame: NSRect,
         contentHeight: CGFloat,
@@ -18,7 +24,7 @@ enum PopupPanelSizing {
     ) -> NSRect {
         let padding: CGFloat = 8
         let chromeHeight = max(measuredContainerHeight - viewportHeight, 0)
-        let desiredHeight = max(baselineHeight, chromeHeight + contentHeight)
+        let desiredHeight = max(baselineHeight, ceil(chromeHeight + contentHeight))
         let screenLimit = max(visibleFrame.height - 2 * padding, 0)
         let height = min(desiredHeight, maximumHeight, screenLimit)
         let top = currentFrame.maxY

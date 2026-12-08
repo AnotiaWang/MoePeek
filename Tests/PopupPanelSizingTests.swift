@@ -5,6 +5,46 @@ import Testing
 @Suite struct PopupPanelSizingTests {
     private let visibleFrame = NSRect(x: 0, y: 0, width: 1_440, height: 900)
 
+    @MainActor
+    @Test func resultWidthReservesSpaceOnlyForLegacyScrollers() {
+        let frameWidth: CGFloat = 450
+        let legacyContentSize = NSScrollView.contentSize(
+            forFrameSize: NSSize(width: frameWidth, height: 300),
+            horizontalScrollerClass: nil,
+            verticalScrollerClass: NSScroller.self,
+            borderType: .noBorder,
+            controlSize: .regular,
+            scrollerStyle: .legacy
+        )
+        #expect(legacyContentSize.width < frameWidth)
+        #expect(PopupPanelSizing.resultContentWidth(for: frameWidth, scrollerStyle: .legacy) == legacyContentSize.width)
+        #expect(PopupPanelSizing.resultContentWidth(for: frameWidth, scrollerStyle: .overlay) == frameWidth)
+    }
+
+    @Test func roundsUpFractionalFitAndSettlesAtTheSameHeight() {
+        let current = NSRect(x: 120, y: 300, width: 450, height: 350)
+        let fitted = PopupPanelSizing.frameToFit(
+            currentFrame: current,
+            contentHeight: 250.25,
+            viewportHeight: 250,
+            measuredContainerHeight: 350,
+            baselineHeight: 350,
+            maximumHeight: 800,
+            visibleFrame: visibleFrame
+        )
+        #expect(fitted.height == 351)
+        let measuredAgain = PopupPanelSizing.frameToFit(
+            currentFrame: fitted,
+            contentHeight: 250.25,
+            viewportHeight: 251,
+            measuredContainerHeight: 351,
+            baselineHeight: 350,
+            maximumHeight: 800,
+            visibleFrame: visibleFrame
+        )
+        #expect(measuredAgain == fitted)
+    }
+
     @Test func shortResultStaysAtBaselineAndKeepsTopEdge() {
         let current = NSRect(x: 120, y: 300, width: 450, height: 350)
 

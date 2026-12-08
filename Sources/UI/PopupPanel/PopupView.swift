@@ -18,6 +18,8 @@ struct PopupView: View {
     )
     @State private var inputHeight: CGFloat = CGFloat(Defaults[.popupInputHeight])
     @State private var resultLayout = PopupResultLayout()
+    @State private var resultScrollerStyle = NSScroller.preferredScrollerStyle
+    @State private var resultViewportWidth: CGFloat?
     var onResultLayoutChange: ((PopupResultLayout) -> Void)?
     @Default(.popupFontSize) private var fontSize
     @Default(.popupFontName) private var fontName
@@ -214,56 +216,69 @@ struct PopupView: View {
                 Divider()
                     .padding(.horizontal, contentHorizontalPadding)
 
-                // Provider results
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(coordinator.activeSlots, id: \.id) { provider in
-                            if let state = coordinator.providerStates[provider.id] {
-                                ProviderResultCard(
-                                    provider: provider,
-                                    state: state,
-                                    targetLanguage: targetLang,
-                                    isExpanded: expandedBinding(for: provider.id),
-                                    isCopyFeedbackActive: coordinator.copiedProviderID == provider.id,
-                                    copyFeedbackGeneration: coordinator.copyFeedbackGeneration,
-                                    onCopy: {
-                                        coordinator.copyResult(forProviderID: provider.id)
-                                    },
-                                    onTranslate: {
-                                        coordinator.translateProvider(provider)
-                                    },
-                                    onRetry: {
-                                        coordinator.retryProvider(provider)
-                                    },
-                                    attachments: coordinator.sourceAttachments
-                                )
-                            }
-                        }
-                    }
-                    .padding(.horizontal, contentHorizontalPadding)
-                    .padding(.vertical, 6)
-                    .background {
-                        GeometryReader { geometry in
-                            Color.clear
-                                .preference(
-                                    key: PopupResultLayoutPreferenceKey.self,
-                                    value: PopupResultLayout(contentHeight: geometry.size.height)
-                                )
-                        }
-                    }
+                providerResults
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                    resultViewportWidth = width
                 }
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .preference(
-                                key: PopupResultLayoutPreferenceKey.self,
-                                value: PopupResultLayout(viewportHeight: geometry.size.height)
-                            )
-                    }
+                .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                    resultScrollerStyle = NSScroller.preferredScrollerStyle
                 }
             }
         }
         .padding(.bottom, contentHorizontalPadding)
+    }
+
+    private var providerResults: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                ForEach(coordinator.activeSlots, id: \.id) { provider in
+                    if let state = coordinator.providerStates[provider.id] {
+                        ProviderResultCard(
+                            provider: provider,
+                            state: state,
+                            targetLanguage: targetLang,
+                            isExpanded: expandedBinding(for: provider.id),
+                            isCopyFeedbackActive: coordinator.copiedProviderID == provider.id,
+                            copyFeedbackGeneration: coordinator.copyFeedbackGeneration,
+                            onCopy: {
+                                coordinator.copyResult(forProviderID: provider.id)
+                            },
+                            onTranslate: {
+                                coordinator.translateProvider(provider)
+                            },
+                            onRetry: {
+                                coordinator.retryProvider(provider)
+                            },
+                            attachments: coordinator.sourceAttachments
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, contentHorizontalPadding)
+            .padding(.vertical, 6)
+            // Reserve the legacy scroller gutter even when the indicator is hidden.
+            .frame(width: resultViewportWidth.map {
+                PopupPanelSizing.resultContentWidth(for: $0, scrollerStyle: resultScrollerStyle)
+            })
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .preference(
+                            key: PopupResultLayoutPreferenceKey.self,
+                            value: PopupResultLayout(contentHeight: geometry.size.height)
+                        )
+                }
+            }
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .preference(
+                        key: PopupResultLayoutPreferenceKey.self,
+                        value: PopupResultLayout(viewportHeight: geometry.size.height)
+                    )
+            }
+        }
     }
 
     // MARK: - Helpers
