@@ -43,6 +43,22 @@ jobs:
             SPARKLE_ED_PUBLIC_KEY=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo= \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Run Release concurrency smoke test
+        run: |
+          # Exercises Task.sleep(for:) in a Release (-O) build without overriding
+          # MACOSX_DEPLOYMENT_TARGET on the CLI, catching swiftlang/swift#86204
+          # if any SwiftPM dependency builds below macOS 13.
+          xcodebuild test \
+            -workspace MoePeek.xcworkspace \
+            -scheme MoePeek \
+            -configuration Release \
+            -destination 'platform=macOS' \
+            -only-testing:MoePeekTests/ClipboardGrabberTests \
+            ENABLE_TESTABILITY=YES \
+            ONLY_ACTIVE_ARCH=YES \
+            SPARKLE_ED_PUBLIC_KEY=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo= \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

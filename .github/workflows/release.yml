@@ -120,6 +120,7 @@ jobs:
             -scheme MoePeek \
             -configuration Release \
             -archivePath build/MoePeek.xcarchive \
+            MACOSX_DEPLOYMENT_TARGET=15.0 \
             VALIDATE_STRINGS_FILES_WHILE_COPYING=NO \
             MARKETING_VERSION=${{ steps.version.outputs.version }} \
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
