@@ -1,35 +1,63 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
-  },
-  "groups" : [
-    {
-      "layers" : [
-        {
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "MoePeek.png",
-          "name" : "MoePeek",
-          "position" : {
-            "scale" : 0.7,
-            "translation-in-points" : [
-              -4.8828125,
-              0.140625
-            ]
-          }
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.97022,0.76851,0.84713,1.00000",
+      "extended-srgb:0.59616,0.83756,0.94741,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0.0
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+      "stop": {
+        "x": 0.5,
+        "y": 1.0
       }
     }
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "Hi.png",
+          "name": "Hi"
+        },
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "Magnifier.png",
+          "name": "Magnifier"
+        }
+      ],
+      "lighting": "combined",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": true
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "Ghost.png",
+          "name": "Ghost"
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": true
+    }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
   }
 }
