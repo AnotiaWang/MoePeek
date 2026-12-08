@@ -104,10 +104,27 @@ struct AnthropicProvider: ReasoningTranslationProvider {
             "messages": [["role": "user", "content": text]],
         ]
         if let budget = effort.anthropicBudget {
-            body["thinking"] = ["type": "enabled", "budget_tokens": budget]
-            body["max_tokens"] = max(maxTokens, budget + 1024)
+            if supportsAdaptiveThinking(model: model) {
+                body["thinking"] = ["type": "adaptive", "display": "summarized"]
+                body["output_config"] = ["effort": effort == .minimal ? ReasoningEffort.low.rawValue : effort.rawValue]
+            } else {
+                body["thinking"] = ["type": "enabled", "budget_tokens": budget]
+                body["max_tokens"] = max(maxTokens, budget + 1024)
+            }
         }
         return body
+    }
+
+    private static func supportsAdaptiveThinking(model: String) -> Bool {
+        let parts = model.lowercased().split(separator: "-")
+        guard parts.count >= 3, parts[0] == "claude" else { return false }
+        if parts[1] == "mythos", parts[2] == "preview" { return true }
+        guard let major = Int(parts[2]), ["opus", "sonnet", "haiku", "fable", "mythos"].contains(parts[1]) else {
+            return false
+        }
+        if major >= 5 { return true }
+        return major == 4 && ["opus", "sonnet"].contains(parts[1])
+            && parts.count >= 4 && (6...99).contains(Int(parts[3]) ?? 0)
     }
 
     private func streamAnthropicSSE(

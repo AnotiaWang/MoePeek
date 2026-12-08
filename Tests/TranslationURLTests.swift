@@ -46,6 +46,18 @@ struct TranslationURLTests {
         }
     }
 
+    @Test(arguments: ["claude-opus-4-7", "claude-opus-4-8", "claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-5-5", "claude-mythos-preview"])
+    func usesAdaptiveThinkingOnSupportedClaudeModels(model: String) {
+        for (effort, expected) in [(ReasoningEffort.minimal, "low"), (.low, "low"), (.medium, "medium"), (.high, "high")] {
+            let body = AnthropicProvider.requestBody(model: model, systemPrompt: "prompt", text: "text", maxTokens: 4096, effort: effort)
+            #expect(body["thinking"] as? [String: String] == ["type": "adaptive", "display": "summarized"])
+            #expect(body["output_config"] as? [String: String] == ["effort": expected])
+        }
+        let defaults = AnthropicProvider.requestBody(model: model, systemPrompt: "prompt", text: "text", maxTokens: 4096, effort: .default)
+        #expect(defaults["thinking"] == nil)
+        #expect(defaults["output_config"] == nil)
+    }
+
     @Test(arguments: [
         "Hello & goodbye? 100% + # = 中文🙂\nSecond line",
         "https://example.test/?a=1&b=2#section",
