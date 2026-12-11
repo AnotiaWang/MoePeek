@@ -30,7 +30,8 @@ final class OpenAIConnectionManager {
 
     func fetchModels(baseURL: String, apiKey: String, extraHeaders: [String: String]? = nil, silent: Bool = false) async {
         guard !isFetchingModels else { return }
-        guard let url = validatedURL(base: baseURL, path: "/models", apiKey: apiKey) else {
+        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let endpoint = OpenAIEndpoint(rawURL: baseURL) else {
             if !silent {
                 modelFetchError = String(localized: "Please enter a valid Base URL (starting with http:// or https://) and API Key")
             }
@@ -41,12 +42,9 @@ final class OpenAIConnectionManager {
         modelFetchError = nil
         defer { isFetchingModels = false }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: endpoint.modelsURL)
         request.timeoutInterval = 15
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        for (name, value) in extraHeaders ?? [:] {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
+        OpenAIEndpoint.applyAuthHeaders(apiKey: apiKey, extraHeaders: extraHeaders, to: &request)
 
         do {
             let (data, response) = try await session.data(for: request)
@@ -70,7 +68,8 @@ final class OpenAIConnectionManager {
     func testConnection(baseURL: String, apiKey: String, model: String, extraHeaders: [String: String]? = nil) async {
         guard !isTestingConnection else { return }
         guard !model.isEmpty,
-              let url = validatedURL(base: baseURL, path: "/chat/completions", apiKey: apiKey) else {
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let endpoint = OpenAIEndpoint(rawURL: baseURL) else {
             testResult = .failure(message: String(localized: "Please fill in the complete configuration (URL must start with http:// or https://)"))
             return
         }
@@ -89,14 +88,11 @@ final class OpenAIConnectionManager {
             ],
         ]
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: endpoint.chatCompletionsURL)
         request.timeoutInterval = 30
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        for (name, value) in extraHeaders ?? [:] {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
+        OpenAIEndpoint.applyAuthHeaders(apiKey: apiKey, extraHeaders: extraHeaders, to: &request)
 
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -134,15 +130,6 @@ final class OpenAIConnectionManager {
         fetchedModels = []
         modelFetchError = nil
         testResult = nil
-    }
-
-    // MARK: - Private
-
-    private func validatedURL(base: String, path: String, apiKey: String) -> URL? {
-        let trimmed = base.trimmingCharacters(in: .init(charactersIn: "/"))
-        guard trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"),
-              !apiKey.isEmpty else { return nil }
-        return URL(string: "\(trimmed)\(path)")
     }
 }
 

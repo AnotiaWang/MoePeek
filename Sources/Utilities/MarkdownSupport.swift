@@ -39,9 +39,22 @@ enum MarkdownSupport {
         pattern: #"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|~~~|\||([-*_])(\s*\2){2,}\s*$)"#
     )
 
+    /// Matches single-asterisk inline emphasis (`*term*`) while excluding arithmetic like `2*3*4`
+    /// and double-asterisk strong spans (`**bold**`).
+    private static let singleEmphasisPattern = try! NSRegularExpression(
+        pattern: #"(?<![*\d])\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*(?![*\d])"#
+    )
+
     static func looksLikeMarkdown(_ text: String) -> Bool {
         let range = NSRange(text.startIndex..., in: text)
         return (blockPatterns + inlinePatterns).contains { $0.firstMatch(in: text, range: range) != nil }
+    }
+
+    /// Detects single-asterisk `*meaning*` highlights produced by dictionary example translations
+    /// without relaxing generic `looksLikeMarkdown` for plain arithmetic expressions.
+    static func hasDictionaryEmphasis(_ text: String) -> Bool {
+        let range = NSRange(text.startIndex..., in: text)
+        return singleEmphasisPattern.firstMatch(in: text, range: range) != nil
     }
 
     /// Separates images from Textual's link interaction layer so their placeholders can be
@@ -102,6 +115,7 @@ enum MarkdownSupport {
             (#"(?m)^(\s*)>\s?"#, "$1"),
             (#"\*\*([^*\n]+)\*\*"#, "$1"),
             (#"__([^_\n]+)__"#, "$1"),
+            (#"(?<![*\d])\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*(?![*\d])"#, "$1"),
             (#"~~([^~\n]+)~~"#, "$1"),
             (#"`([^`\n]+)`"#, "$1"),
             (#"(?m)[ \t]+$"#, ""),
@@ -124,7 +138,7 @@ enum MarkdownSupport {
 
     /// Speech synthesis must not read Markdown markers or placeholders aloud.
     static func speakableText(_ text: String) -> String {
-        looksLikeMarkdown(text) ? plainText(from: text) : text
+        (looksLikeMarkdown(text) || hasDictionaryEmphasis(text)) ? plainText(from: text) : text
     }
 
     /// LLM output uses single newlines as visual line breaks, but CommonMark folds them into

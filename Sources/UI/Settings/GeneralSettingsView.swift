@@ -22,6 +22,11 @@ struct GeneralSettingsView: View {
     @Default(.renderMarkdownResults) private var renderMarkdownResults
     @Default(.reasoningDisplay) private var reasoningDisplay
     @Default(.captureRichText) private var captureRichText
+    @Default(.enableAIDictionary) private var enableAIDictionary
+    @Default(.enableAISentence) private var enableAISentence
+    @Default(.automaticWordSegmentation) private var automaticWordSegmentation
+    @Default(.removeCodeCommentSymbols) private var removeCodeCommentSymbols
+    @Default(.replaceNewlineWithSpace) private var replaceNewlineWithSpace
     @Default(.popupRememberPosition) private var popupRememberPosition
     @Default(.sourceLanguage) private var sourceLanguage
     @Default(.detectionConfidenceThreshold) private var confidenceThreshold
@@ -174,6 +179,37 @@ struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+            }
+
+            Section {
+                Toggle(isOn: $enableAIDictionary) {
+                    Text("AI Dictionary for words & phrases")
+                    Text("LLM services return structured pronunciation, definitions, etymology, and examples for single words, short phrases, and abbreviations.")
+                }
+
+                Toggle(isOn: $enableAISentence) {
+                    Text("AI Sentence breakdown")
+                    Text("LLM services return literal translation, key vocabulary, grammar analysis, and free translation for short English sentences.")
+                }
+
+                Toggle(isOn: $automaticWordSegmentation) {
+                    Text("Split code identifiers")
+                    Text("Automatically splits camelCase and snake_case identifiers into words (e.g. parseJSONData → parse JSON Data).")
+                }
+
+                Toggle(isOn: $removeCodeCommentSymbols) {
+                    Text("Strip code comment symbols")
+                    Text("Removes //, #, and /* ... */ prefixes and merges wrapped comment lines.")
+                }
+
+                Toggle(isOn: $replaceNewlineWithSpace) {
+                    Text("Replace line breaks with spaces")
+                    Text("Joins wrapped plain-text lines into a single paragraph (useful for PDFs).")
+                }
+            } header: {
+                Text("Smart Query & Input")
+            } footer: {
+                Text("AI Dictionary and Sentence modes apply to LLM services using the default system prompt; traditional translation services always output plain translations.")
             }
 
             Section {

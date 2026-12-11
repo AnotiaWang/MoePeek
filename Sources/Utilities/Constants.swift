@@ -358,6 +358,13 @@ extension Defaults.Keys {
     // Rich text capture (⌘C simulation keeps formatting and images)
     static let captureRichText = Key<Bool>("captureRichText", default: false)
 
+    // Smart query preprocessing & AI query modes (LLM services)
+    static let automaticWordSegmentation = Key<Bool>("automaticWordSegmentation", default: true)
+    static let removeCodeCommentSymbols = Key<Bool>("removeCodeCommentSymbols", default: true)
+    static let replaceNewlineWithSpace = Key<Bool>("replaceNewlineWithSpace", default: false)
+    static let enableAIDictionary = Key<Bool>("enableAIDictionary", default: true)
+    static let enableAISentence = Key<Bool>("enableAISentence", default: true)
+
     // Popup panel last dragged position (used when popupRememberPosition is enabled).
     // We persist the top-left corner so the visual position stays anchored even when the
     // panel size differs between sessions (default size can change via Settings sliders or
@@ -377,11 +384,13 @@ extension Defaults.Keys {
     static let appLanguage = Key<AppLanguage>("appLanguage", default: .system)
 
     // TTS (Text-to-Speech)
-    static let ttsProvider = Key<String>("tts_provider", default: "apple")
+    static let ttsProvider = Key<String>("tts_provider", default: "youdao")
     static let ttsAccent = Key<TTSAccent>("tts_accent", default: .american)
     static let ttsSpeechRate = Key<Double>("tts_speechRate", default: 1.0)
     static let ttsAutoPlaySource = Key<Bool>("tts_autoPlaySource", default: false)
     static let ttsAutoPlayTarget = Key<Bool>("tts_autoPlayTarget", default: false)
+    // Reserved for dictionary-mode single English word auto-pronunciation.
+    static let ttsAutoPlayWordAudio = Key<Bool>("tts_autoPlayWordAudio", default: false)
     // "first" = first provider to complete; otherwise a specific provider ID
     static let ttsAutoPlayTargetProvider = Key<String>("tts_autoPlayTargetProvider", default: "first")
     static let ttsLanguageRates = Key<[String: Double]>("tts_languageRates", default: [:])

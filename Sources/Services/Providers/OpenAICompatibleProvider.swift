@@ -14,6 +14,7 @@ struct OpenAICompatibleProvider: ReasoningTranslationProvider {
 
     /// Extra HTTP headers to add to all requests (e.g. OpenRouter's X-Title for app attribution).
     let extraHeaders: [String: String]?
+    let session: URLSession
 
     var category: ProviderCategory { isCustom ? .custom : .llm }
     var isDeletable: Bool { isCustom }
@@ -47,7 +48,8 @@ struct OpenAICompatibleProvider: ReasoningTranslationProvider {
         defaultModel: String,
         guideURL: String? = nil,
         isCustom: Bool = false,
-        extraHeaders: [String: String]? = nil
+        extraHeaders: [String: String]? = nil,
+        session: URLSession = translationURLSession
     ) {
         self.id = id
         self.displayName = displayName
@@ -55,6 +57,7 @@ struct OpenAICompatibleProvider: ReasoningTranslationProvider {
         self.iconAssetName = iconAssetName
         self.isCustom = isCustom
         self.extraHeaders = extraHeaders
+        self.session = session
         self.baseURLKey = .init("provider_\(id)_baseURL", default: defaultBaseURL)
         self.modelKey = .init("provider_\(id)_model", default: defaultModel)
         self.enabledModelsKey = .init("provider_\(id)_enabledModels", default: [])
@@ -102,7 +105,7 @@ struct OpenAICompatibleProvider: ReasoningTranslationProvider {
             let task = Task {
                 do {
                     let request = try buildRequest(text: text, sourceLang: sourceLang, targetLang: targetLang, model: model)
-                    let (bytes, response) = try await translationURLSession.bytes(for: request)
+                    let (bytes, response) = try await session.bytes(for: request)
                     try await streamOpenAISSE(bytes, response: response, to: continuation)
                     continuation.finish()
                 } catch {
@@ -118,31 +121,31 @@ struct OpenAICompatibleProvider: ReasoningTranslationProvider {
         AnyView(OpenAICompatibleSettingsView(provider: self))
     }
 
-    // MARK: - Private
+    // MARK: - Request Construction
 
-    private func buildRequest(text: String, sourceLang: String?, targetLang: String, model: String) throws -> URLRequest {
-        let baseURL = Defaults[baseURLKey].trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(baseURL)/chat/completions") else {
+    func buildRequest(text: String, sourceLang: String?, targetLang: String, model: String) throws -> URLRequest {
+        guard let endpoint = OpenAIEndpoint(rawURL: Defaults[baseURLKey]) else {
             throw TranslationError.invalidURL
         }
         let apiKey = Defaults[apiKeyKey]
-        guard !apiKey.isEmpty else {
+        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranslationError.missingAPIKey
         }
 
-        let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
+        let messages = resolveChatMessages(
+            systemPromptTemplate: Defaults[systemPromptKey],
+            text: text,
+            targetLang: targetLang
+        )
 
         let effort = Defaults[reasoningEffortKey]
-        let body = openAIChatBody(model: model, systemPrompt: systemPrompt, text: text, effort: effort)
+        let body = openAIChatBody(model: model, messages: messages, effort: effort)
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: endpoint.chatCompletionsURL)
         request.timeoutInterval = effort.timeout(default: 30)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        for (name, value) in extraHeaders ?? [:] {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
+        OpenAIEndpoint.applyAuthHeaders(apiKey: apiKey, extraHeaders: extraHeaders, to: &request)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }

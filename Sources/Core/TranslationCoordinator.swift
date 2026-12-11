@@ -24,11 +24,34 @@ final class TranslationCoordinator {
         case cancelled
     }
 
+    /// Pure value snapshot of preprocessing and query-routing settings (injectable for isolated tests).
+    struct QuerySettings: Sendable, Equatable {
+        var preprocessing: TextPreprocessor.Options
+        var routing: QueryRoutingConfig
+
+        @MainActor
+        static func currentFromDefaults() -> QuerySettings {
+            QuerySettings(
+                preprocessing: TextPreprocessor.Options(
+                    automaticWordSegmentation: Defaults[.automaticWordSegmentation],
+                    removeCodeCommentSymbols: Defaults[.removeCodeCommentSymbols],
+                    replaceNewlineWithSpace: Defaults[.replaceNewlineWithSpace]
+                ),
+                routing: QueryRoutingConfig(
+                    enableDictionary: Defaults[.enableAIDictionary],
+                    enableSentence: Defaults[.enableAISentence]
+                )
+            )
+        }
+    }
+
     private struct LastTranslationSession {
         let sourceText: String
         let detectedLanguage: String?
         let targetLanguage: String
         let detectionResult: DetectionResult?
+        let queryRoute: QueryRoute?
+        let sourceIsMarkdown: Bool
         let activeSlots: [any TranslationProvider]
         let providerStates: [String: ProviderState]
         let providerReasoning: [String: ProviderReasoning]
@@ -47,6 +70,7 @@ final class TranslationCoordinator {
         case translating
         case streaming(partial: String)
         case completed(text: String)
+        case stopped(partial: String)
         case truncated(partial: String)
         case error(message: String)
     }
@@ -72,6 +96,10 @@ final class TranslationCoordinator {
         }
     }
     private(set) var detectionResult: DetectionResult?
+    /// Resolved three-state query route for the current active session (read by UI & M7 cards).
+    private(set) var currentQueryRoute: QueryRoute?
+    /// Whether the current source input was treated as rich/Markdown (bypasses destructive cleanup and forces `.translation`).
+    private(set) var sourceIsMarkdown: Bool = false
     /// Snapshot of expanded provider slots for the current translation session.
     /// PopupView reads this instead of `registry.enabledSlots` to avoid recomputation during streaming.
     private(set) var activeSlots: [any TranslationProvider] = []
@@ -91,10 +119,13 @@ final class TranslationCoordinator {
     private let captureOCR: @MainActor () async throws -> String
     private let resolveSmart: @MainActor () async -> SmartTranslationResult
     @ObservationIgnored private let restoresLastResultOnEmptySmart: @MainActor () -> Bool
+    @ObservationIgnored private let querySettings: @MainActor () -> QuerySettings
+    @ObservationIgnored private let streamThrottleInterval: Duration
     private let ocrPasteboard: NSPasteboard
     /// Invalidates capture actions that are still awaiting a result when a newer session starts.
     private var actionToken = 0
     private var activeTasks: [String: Task<Void, Never>] = [:]
+    private var activePipelines: [String: StreamTextPipeline] = [:]
     private var copyFeedbackTask: Task<Void, Never>?
     /// In-memory snapshot of the most recent valid translation session (never persisted to disk,
     /// and drops raw `sourceAttachments` bytes to keep long-running memory bounded).
@@ -111,6 +142,8 @@ final class TranslationCoordinator {
         restoresLastResultOnEmptySmart: @escaping @MainActor () -> Bool = {
             Defaults[.smartTranslationRestoresLastResult]
         },
+        querySettings: @escaping @MainActor () -> QuerySettings = QuerySettings.currentFromDefaults,
+        streamThrottleInterval: Duration = .milliseconds(200),
         ocrPasteboard: NSPasteboard = .general
     ) {
         self.permissionManager = permissionManager
@@ -119,6 +152,8 @@ final class TranslationCoordinator {
         self.captureOCR = captureOCR
         self.resolveSmart = resolveSmart
         self.restoresLastResultOnEmptySmart = restoresLastResultOnEmptySmart
+        self.querySettings = querySettings
+        self.streamThrottleInterval = streamThrottleInterval
         self.ocrPasteboard = ocrPasteboard
     }
 
@@ -160,6 +195,8 @@ final class TranslationCoordinator {
             isRestoredSession = false
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "Accessibility permission not granted. Open System Settings… to enable it.")
             return .present
         }
@@ -195,6 +232,8 @@ final class TranslationCoordinator {
             isRestoredSession = false
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "Screen recording permission not granted. Open System Settings… to enable it.")
             return .present
         }
@@ -214,6 +253,8 @@ final class TranslationCoordinator {
             guard requestToken == actionToken else { return .preserve }
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "OCR failed: \(error.localizedDescription)")
             return .present
         }
@@ -236,6 +277,8 @@ final class TranslationCoordinator {
             isRestoredSession = false
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "Screen recording permission not granted. Open System Settings… to enable it.")
             return .failed
         }
@@ -262,6 +305,8 @@ final class TranslationCoordinator {
             guard requestToken == actionToken else { return .cancelled }
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "OCR failed: \(error.localizedDescription)")
             return .failed
         }
@@ -279,6 +324,8 @@ final class TranslationCoordinator {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "Clipboard is empty. Copy some text first.")
             return
         }
@@ -301,6 +348,8 @@ final class TranslationCoordinator {
         )
         providerStates = [:]
         detectionResult = nil
+        currentQueryRoute = nil
+        sourceIsMarkdown = false
         activeSlots = []
         phase = .active
     }
@@ -326,6 +375,8 @@ final class TranslationCoordinator {
         guard !trimmed.isEmpty else {
             phase = .active
             sourceText = ""
+            currentQueryRoute = nil
+            sourceIsMarkdown = false
             globalError = String(localized: "Empty text")
             return
         }
@@ -334,28 +385,69 @@ final class TranslationCoordinator {
         clearCopyFeedback()
         globalError = nil
 
-        sourceText = trimmed
+        let settings = querySettings()
+        let hasExplicitRichSource = !attachments.isEmpty
+            || trimmed.contains("\(SourceAttachmentReference.scheme):")
+        let isMarkdown = hasExplicitRichSource || (
+            !TextPreprocessor.prefersPreprocessingOverMarkdown(trimmed, options: settings.preprocessing)
+                && MarkdownSupport.looksLikeMarkdown(trimmed)
+        )
+
+        let cleanedText: String
+        let unquotedText: String
+        if isMarkdown {
+            cleanedText = trimmed
+            unquotedText = trimmed
+        } else {
+            let preprocessed = TextPreprocessor.process(trimmed, options: settings.preprocessing)
+            if preprocessed.isEmpty {
+                cleanedText = trimmed
+                unquotedText = trimmed
+            } else {
+                cleanedText = preprocessed.text
+                unquotedText = preprocessed.unquotedText
+            }
+        }
+
+        sourceText = cleanedText
         sourceAttachments = attachments
+        sourceIsMarkdown = isMarkdown
 
         // Language detection: check sourceLanguage setting
         let forcedSource = Defaults[.sourceLanguage]
+        let rawDetectedLanguage: String?
 
         if forcedSource != "auto" {
             // User specified a source language in the panel or settings
-            detectedLanguage = forcedSource
+            rawDetectedLanguage = forcedSource
             detectionResult = nil
         } else {
             // Auto-detect with configurable threshold and hints
             let threshold = Defaults[.detectionConfidenceThreshold]
             let hints = buildLanguageHints()
             let result = LanguageDetector.detectWithConfidence(
-                trimmed, threshold: threshold, preferredSourceHints: hints
+                unquotedText, threshold: threshold, preferredSourceHints: hints
             )
             detectionResult = result
-            detectedLanguage = result.language
+            rawDetectedLanguage = result.language
         }
 
-        targetLanguage = resolveTargetLanguage(detected: detectedLanguage)
+        let routingConfig = isMarkdown
+            ? QueryRoutingConfig(enableDictionary: false, enableSentence: false)
+            : settings.routing
+        let route = QueryRouter.route(
+            cleanedText: cleanedText,
+            unquotedText: unquotedText,
+            configuredSource: forcedSource,
+            detectedLanguage: rawDetectedLanguage,
+            configuredTarget: Defaults[.targetLanguage],
+            favoriteTargetCodes: Defaults[.favoriteTargetLanguages],
+            config: routingConfig
+        )
+
+        currentQueryRoute = route
+        detectedLanguage = route.sourceLanguage
+        targetLanguage = route.targetLanguage
         phase = .active
 
         let providers = registry.enabledSlots
@@ -373,7 +465,7 @@ final class TranslationCoordinator {
         }
 
         for provider in providers where registry.translatesAutomatically(provider) {
-            launchProvider(provider, text: trimmed, from: detectedLanguage, to: targetLanguage)
+            launchProvider(provider, text: cleanedText, from: detectedLanguage, to: targetLanguage)
         }
     }
 
@@ -390,14 +482,30 @@ final class TranslationCoordinator {
         launchProvider(provider, text: sourceText, from: detectedLanguage, to: targetLanguage)
     }
 
-    /// Retry a single provider that previously errored.
+    /// Stop an in-flight provider, atomically locking any already-generated partial content
+    /// before cancelling the underlying network/streaming task.
+    func stopProvider(_ providerID: String) {
+        guard canStopProvider(providerID) else { return }
+
+        if let pipeline = activePipelines.removeValue(forKey: providerID) {
+            pipeline.stop()
+        } else {
+            providerReasoning.removeValue(forKey: providerID)
+            providerStates[providerID] = .awaitingUser
+        }
+        activeTasks.removeValue(forKey: providerID)?.cancel()
+    }
+
+    /// Retry a single provider that previously errored, was truncated, or was stopped by the user.
     func retryProvider(_ provider: any TranslationProvider) {
         guard phase == .active,
               !sourceText.isEmpty,
-              providerStates[provider.id]?.isError == true
+              providerStates[provider.id]?.isRetryable == true
         else { return }
         isRestoredSession = false
-        activeTasks[provider.id]?.cancel()
+        activePipelines.removeValue(forKey: provider.id)?.cancel()
+        activeTasks.removeValue(forKey: provider.id)?.cancel()
+        providerReasoning.removeValue(forKey: provider.id)
         providerStates[provider.id] = .waiting
         launchProvider(provider, text: sourceText, from: detectedLanguage, to: targetLanguage)
     }
@@ -441,11 +549,51 @@ final class TranslationCoordinator {
         providerStates = [:]
         globalError = nil
         detectionResult = nil
+        currentQueryRoute = nil
+        sourceIsMarkdown = false
         activeSlots = []
         isPinned = false
     }
 
     // MARK: - Computed Helpers
+
+    /// Effective session query mode (`.translation` when idle or forced by Markdown).
+    var currentQueryMode: QueryMode {
+        currentQueryRoute?.mode ?? .translation
+    }
+
+    /// Whether the current session routed into dictionary lookup mode.
+    var isDictionaryMode: Bool {
+        currentQueryMode == .dictionary
+    }
+
+    /// Quote-stripped headword for the current dictionary lookup, or `nil` outside dictionary mode.
+    var dictionaryHeadword: String? {
+        isDictionaryMode ? currentQueryRoute?.analysisText : nil
+    }
+
+    /// Whether the current query is a single English dictionary word eligible for word auto-pronunciation.
+    var isSingleEnglishDictionaryWord: Bool {
+        currentQueryRoute?.mode == .dictionary && currentQueryRoute?.analysis.dictionaryKind == .englishWord
+    }
+
+    /// Effective mode applied to a specific provider card.
+    /// Traditional engines, Markdown sources, and custom System Prompt LLMs always run in `.translation`.
+    func effectiveQueryMode(for provider: any TranslationProvider) -> QueryMode {
+        guard provider.supportsStructuredAIPrompts,
+              !sourceIsMarkdown,
+              provider.customSystemPrompt == nil
+        else {
+            return .translation
+        }
+        return currentQueryMode
+    }
+
+    /// Whether the given provider slot currently has active in-flight work that can be stopped.
+    func canStopProvider(_ providerID: String) -> Bool {
+        guard phase == .active else { return false }
+        return providerStates[providerID]?.isInFlight == true
+    }
 
     /// Whether any provider has completed with a result.
     var hasAnyResult: Bool {
@@ -460,7 +608,7 @@ final class TranslationCoordinator {
         guard !providerStates.isEmpty else { return true }
         return providerStates.values.allSatisfy { state in
             switch state {
-            case .awaitingUser, .completed, .truncated, .error: return true
+            case .awaitingUser, .completed, .stopped, .truncated, .error: return true
             default: return false
             }
         }
@@ -498,7 +646,7 @@ final class TranslationCoordinator {
         for slot in activeSlots {
             let state = providerStates[slot.id] ?? .awaitingUser
             let frozenState: ProviderState = switch state {
-            case .completed, .truncated, .error, .awaitingUser:
+            case .completed, .stopped, .truncated, .error, .awaitingUser:
                 state
             case .waiting, .translating, .streaming:
                 .awaitingUser
@@ -506,7 +654,7 @@ final class TranslationCoordinator {
             normalizedStates[slot.id] = frozenState
 
             switch frozenState {
-            case .completed, .truncated:
+            case .completed, .stopped, .truncated:
                 if let reasoning = providerReasoning[slot.id], reasoning.duration != nil {
                     normalizedReasoning[slot.id] = reasoning
                 }
@@ -520,6 +668,8 @@ final class TranslationCoordinator {
             detectedLanguage: detectedLanguage,
             targetLanguage: targetLanguage,
             detectionResult: detectionResult,
+            queryRoute: currentQueryRoute,
+            sourceIsMarkdown: sourceIsMarkdown,
             activeSlots: activeSlots,
             providerStates: normalizedStates,
             providerReasoning: normalizedReasoning
@@ -559,6 +709,8 @@ final class TranslationCoordinator {
         detectedLanguage = session.detectedLanguage
         targetLanguage = session.targetLanguage
         detectionResult = session.detectionResult
+        currentQueryRoute = session.queryRoute
+        sourceIsMarkdown = session.sourceIsMarkdown
         activeSlots = validSlots
         providerStates = filteredStates
         providerReasoning = filteredReasoning
@@ -570,32 +722,77 @@ final class TranslationCoordinator {
 
     /// Markdown sources go to LLM providers verbatim with a preserve-formatting instruction;
     /// machine translation APIs get plain text because they cannot honor either.
+    /// LLM providers also receive structured 3-mode chat messages via `TranslationRequestContext.$chatMessages`.
     private func launchProvider(
         _ provider: any TranslationProvider,
         text: String,
         from sourceLang: String?,
         to targetLang: String
     ) {
-        let isMarkdown = MarkdownSupport.looksLikeMarkdown(text)
+        let isMarkdown = sourceIsMarkdown
         let sendsMarkdown = isMarkdown && provider.acceptsMarkdownInput
         let providerText = (isMarkdown && !provider.acceptsMarkdownInput) ? MarkdownSupport.plainText(from: text) : text
         guard !providerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             providerStates[provider.id] = .error(message: String(localized: "Nothing to translate after removing images."))
             return
         }
+
+        let chatMessages = buildChatMessages(
+            for: provider,
+            route: currentQueryRoute,
+            providerText: providerText,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            sendsMarkdown: sendsMarkdown
+        )
         let generation = translationGeneration
         let task = Task {
             await TranslationRequestContext.$sourceIsMarkdown.withValue(sendsMarkdown) {
-                await runProvider(
-                    provider,
-                    text: providerText,
-                    from: sourceLang,
-                    to: targetLang,
-                    generation: generation
-                )
+                await TranslationRequestContext.$chatMessages.withValue(chatMessages) {
+                    await runProvider(
+                        provider,
+                        text: providerText,
+                        from: sourceLang,
+                        to: targetLang,
+                        generation: generation
+                    )
+                }
             }
         }
         activeTasks[provider.id] = task
+    }
+
+    private func buildChatMessages(
+        for provider: any TranslationProvider,
+        route: QueryRoute?,
+        providerText: String,
+        sourceLang: String?,
+        targetLang: String,
+        sendsMarkdown: Bool
+    ) -> [AIChatMessage]? {
+        guard provider.supportsStructuredAIPrompts else { return nil }
+
+        let customPrompt = provider.customSystemPrompt
+        let effectiveMode: QueryMode = sendsMarkdown ? .translation : (route?.mode ?? .translation)
+        let promptText: String = if sendsMarkdown || customPrompt != nil {
+            providerText
+        } else if effectiveMode == .dictionary {
+            route?.analysisText ?? providerText
+        } else {
+            route?.queryText ?? providerText
+        }
+
+        let request = PromptBuildRequest(
+            mode: effectiveMode,
+            text: promptText,
+            sourceLanguage: route?.sourceLanguage ?? sourceLang,
+            targetLanguage: route?.targetLanguage ?? targetLang,
+            answerLanguage: route?.answerLanguage ?? targetLang,
+            dictionaryKind: effectiveMode == .dictionary ? route?.analysis.dictionaryKind : nil,
+            sourceIsMarkdown: sendsMarkdown,
+            customSystemPrompt: customPrompt
+        )
+        return PromptBuilder.build(request)
     }
 
     private func runProvider(
@@ -605,56 +802,104 @@ final class TranslationCoordinator {
         to targetLang: String,
         generation: Int
     ) async {
+        guard !Task.isCancelled, generation == translationGeneration else { return }
+
+        let pipeline = StreamTextPipeline(
+            sourceText: text,
+            throttleInterval: streamThrottleInterval
+        ) { [weak self] update in
+            self?.handlePipelineUpdate(update, for: provider.id, generation: generation)
+        }
+        activePipelines[provider.id] = pipeline
+
         defer {
+            pipeline.cancel()
+            if activePipelines[provider.id] === pipeline {
+                activePipelines.removeValue(forKey: provider.id)
+            }
             // Only clean up if not cancelled: when retryProvider() replaces a task,
             // the cancelled old task must not remove the new task's dictionary entry.
             if !Task.isCancelled {
                 activeTasks.removeValue(forKey: provider.id)
             }
         }
-        guard !Task.isCancelled, generation == translationGeneration else { return }
+
         providerStates[provider.id] = .translating
         if provider.supportsReasoning, Defaults[.reasoningDisplay] != .off {
             providerReasoning[provider.id] = ProviderReasoning()
         }
 
-        var accumulated = ""
         do {
             for try await event in provider.translateStream(text, from: sourceLang, to: targetLang) {
                 guard !Task.isCancelled, generation == translationGeneration else { return }
-                switch event {
-                case let .reasoning(text):
-                    providerReasoning[provider.id]?.text += text
-                case let .content(text):
-                    guard !text.isEmpty else { continue }
-                    if let startedAt = providerReasoning[provider.id]?.startedAt,
-                       providerReasoning[provider.id]?.duration == nil {
-                        providerReasoning[provider.id]?.duration = max(0, Date().timeIntervalSince(startedAt))
-                    }
-                    accumulated += text
-                    providerStates[provider.id] = .streaming(partial: accumulated)
-                }
+                pipeline.append(event)
             }
 
             guard !Task.isCancelled, generation == translationGeneration else { return }
-
-            if accumulated.isEmpty {
-                providerReasoning.removeValue(forKey: provider.id)
-                providerStates[provider.id] = .error(message: String(localized: "Translation returned empty result"))
-            } else {
-                providerStates[provider.id] = .completed(text: accumulated)
-            }
-        } catch TranslationError.outputTokenLimitReached where !accumulated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard !Task.isCancelled, generation == translationGeneration else { return }
-            providerStates[provider.id] = .truncated(partial: accumulated)
+            pipeline.finish()
+        } catch is CancellationError {
+            return
         } catch {
             guard !Task.isCancelled, generation == translationGeneration else { return }
-            providerReasoning.removeValue(forKey: provider.id)
-            providerStates[provider.id] = .error(message: error.localizedDescription)
+            pipeline.fail(error)
+        }
+    }
+
+    private func handlePipelineUpdate(
+        _ update: StreamTextPipeline.Update,
+        for providerID: String,
+        generation: Int
+    ) {
+        guard generation == translationGeneration else { return }
+
+        switch update {
+        case let .streaming(snapshot):
+            if !snapshot.reasoning.isEmpty {
+                providerReasoning[providerID]?.text = snapshot.reasoning
+            }
+            // Keep `.translating` while only reasoning chunks have arrived so thinking UI remains active.
+            if snapshot.contentStarted {
+                stampReasoningDurationIfNeeded(for: providerID)
+                providerStates[providerID] = .streaming(partial: snapshot.content)
+            }
+
+        case let .completed(text):
+            stampReasoningDurationIfNeeded(for: providerID)
+            providerStates[providerID] = .completed(text: text)
+
+        case let .stopped(partial):
+            if partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                providerReasoning.removeValue(forKey: providerID)
+                providerStates[providerID] = .awaitingUser
+            } else {
+                if providerReasoning[providerID]?.duration == nil {
+                    providerReasoning.removeValue(forKey: providerID)
+                }
+                providerStates[providerID] = .stopped(partial: partial)
+            }
+
+        case let .truncated(partial):
+            stampReasoningDurationIfNeeded(for: providerID)
+            providerStates[providerID] = .truncated(partial: partial)
+
+        case let .failed(error):
+            providerReasoning.removeValue(forKey: providerID)
+            providerStates[providerID] = .error(message: error.localizedDescription)
+        }
+    }
+
+    private func stampReasoningDurationIfNeeded(for providerID: String) {
+        if let startedAt = providerReasoning[providerID]?.startedAt,
+           providerReasoning[providerID]?.duration == nil {
+            providerReasoning[providerID]?.duration = max(0, Date().timeIntervalSince(startedAt))
         }
     }
 
     private func cancelAll() {
+        for (_, pipeline) in activePipelines {
+            pipeline.cancel()
+        }
+        activePipelines.removeAll()
         for (_, task) in activeTasks {
             task.cancel()
         }
@@ -738,20 +983,12 @@ final class TranslationCoordinator {
 
         return hints.isEmpty ? nil : hints
     }
-
-    private func resolveTargetLanguage(detected: String?) -> String {
-        SupportedLanguages.resolvedTarget(
-            Defaults[.targetLanguage],
-            detectedLanguage: detected,
-            favoriteCodes: Defaults[.favoriteTargetLanguages]
-        )
-    }
 }
 
 extension TranslationCoordinator.ProviderState {
     var copyableText: String? {
         switch self {
-        case let .streaming(partial), let .truncated(partial):
+        case let .streaming(partial), let .stopped(partial), let .truncated(partial):
             partial
         case let .completed(text):
             text
@@ -760,9 +997,23 @@ extension TranslationCoordinator.ProviderState {
         }
     }
 
-    fileprivate var isError: Bool {
+    var isInFlight: Bool {
         switch self {
-        case .error, .truncated: true
+        case .waiting, .translating, .streaming:
+            true
+        case .awaitingUser, .completed, .stopped, .truncated, .error:
+            false
+        }
+    }
+
+    var isStopped: Bool {
+        if case .stopped = self { return true }
+        return false
+    }
+
+    var isRetryable: Bool {
+        switch self {
+        case .error, .truncated, .stopped: true
         default: false
         }
     }

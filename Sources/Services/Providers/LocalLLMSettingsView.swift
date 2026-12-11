@@ -5,7 +5,7 @@ import SwiftUI
 /// Configuration that captures the differences between LM Studio and Ollama settings views.
 struct LocalLLMSettingsConfig {
     let baseURLPlaceholder: String
-    let serverCheckPath: String
+    let serverCheckURL: @Sendable (String) -> URL?
     let providerName: String
     let downloadURL: String
     let downloadLabel: String
@@ -181,8 +181,7 @@ struct LocalLLMSettingsView: View {
         isTestingConnection = true
         testStatus = nil
         defer { isTestingConnection = false }
-        let trimmed = baseURLText.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let pingURL = URL(string: "\(trimmed)\(config.serverCheckPath)") else {
+        guard let pingURL = config.serverCheckURL(baseURLText) else {
             testStatus = .failure(message: String(localized: "Invalid URL"))
             return
         }

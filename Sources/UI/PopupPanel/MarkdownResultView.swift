@@ -10,6 +10,21 @@ struct MarkdownResultView: View {
     let font: Font
     var attachments: [String: SourceImageAttachment] = [:]
     var showsAttachments = false
+    var highlightsEmphasis = false
+
+    private static let dictionaryInlineStyle = InlineStyle.default
+        .emphasis(
+            .fontWeight(.semibold),
+            .foregroundColor(.accentColor),
+            .backgroundColor(
+                DynamicColor(
+                    light: Color.accentColor.opacity(0.12),
+                    dark: Color.accentColor.opacity(0.20),
+                    highContrastLight: Color.accentColor.opacity(0.18),
+                    highContrastDark: Color.accentColor.opacity(0.28)
+                )
+            )
+        )
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,6 +32,7 @@ struct MarkdownResultView: View {
                 switch segment {
                 case .markdown(let markdown):
                     StructuredText(markdown: MarkdownSupport.hardenLineBreaks(markdown))
+                        .textual.inlineStyle(highlightsEmphasis ? Self.dictionaryInlineStyle : .default)
                         .textual.textSelection(.enabled)
                         .textual.imageAttachmentLoader(NoRemoteImageLoader())
                 case .image(let placeholder):

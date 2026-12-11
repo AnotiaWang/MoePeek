@@ -76,6 +76,36 @@
         }
       }
     },
+    "AI Dictionary and Sentence modes apply to LLM services using the default system prompt; traditional translation services always output plain translations." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 词典与精读拆句模式仅对使用默认 System Prompt 的 LLM 服务生效；传统翻译引擎始终输出纯净翻译。"
+          }
+        }
+      }
+    },
+    "AI Dictionary for words & phrases" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单词与短语启用 AI 词典"
+          }
+        }
+      }
+    },
+    "AI Sentence breakdown" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短句启用 AI 精读拆句"
+          }
+        }
+      }
+    },
     "API Configuration" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -413,6 +443,16 @@
         }
       }
     },
+    "Auto-pronounce English words in Dictionary mode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "词典模式自动朗读英文单词"
+          }
+        }
+      }
+    },
     "Automatically check for updates" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -420,6 +460,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动检查更新"
+          }
+        }
+      }
+    },
+    "Automatically plays word audio when looking up a single English word. Disabled when Auto-Play Source Text is active." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查询单个英文单词时自动播放单词发音。启用“自动朗读源文本”时此项不生效。"
+          }
+        }
+      }
+    },
+    "Automatically splits camelCase and snake_case identifiers into words (e.g. parseJSONData → parse JSON Data)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动将驼峰（camelCase）和下划线（snake_case）标识符拆分为空格分隔的单词（如 parseJSONData → parse JSON Data）。"
           }
         }
       }
@@ -991,6 +1051,16 @@
         }
       }
     },
+    "Dict" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "词典"
+          }
+        }
+      }
+    },
     "Disabled" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1348,6 +1418,16 @@
         }
       }
     },
+    "Free online English pronunciation (US/UK). Automatically falls back to Apple TTS for other languages, long text, or offline use." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免费在线英语真人发音（美音/英音）。其他语种、长文本或离线时自动降级为 Apple TTS。"
+          }
+        }
+      }
+    },
     "Free, no API Key needed" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1590,6 +1670,16 @@
         }
       }
     },
+    "Invalid JSON response: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的 JSON 响应：%@"
+          }
+        }
+      }
+    },
     "Invalid URL" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1644,6 +1734,16 @@
         }
       }
     },
+    "Joins wrapped plain-text lines into a single paragraph (useful for PDFs)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将纯文本中的断行合并为连续段落（适合 PDF 划词）。"
+          }
+        }
+      }
+    },
     "Keyboard Shortcuts" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1662,6 +1762,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "LLM 服务"
+          }
+        }
+      }
+    },
+    "LLM services return literal translation, key vocabulary, grammar analysis, and free translation for short English sentences." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查询英文短句时，LLM 服务将输出直译、重点词汇、语法分析与意译。"
+          }
+        }
+      }
+    },
+    "LLM services return structured pronunciation, definitions, etymology, and examples for single words, short phrases, and abbreviations." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查询单词、短语或缩写时，LLM 服务将输出音标、释义、词源与例句等结构化词典内容。"
           }
         }
       }
@@ -1808,6 +1928,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "较低 = 更积极检测（可能不准）；较高 = 更保守（可能返回未知）"
+          }
+        }
+      }
+    },
+    "Malformed streaming frame: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "流式数据帧格式错误：%@"
           }
         }
       }
@@ -2437,6 +2567,46 @@
         }
       }
     },
+    "Pronounce (UK)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "英式发音"
+          }
+        }
+      }
+    },
+    "Pronounce (US)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "美式发音"
+          }
+        }
+      }
+    },
+    "Pronounce in American English" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗读美式发音"
+          }
+        }
+      }
+    },
+    "Pronounce in British English" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗读英式发音"
+          }
+        }
+      }
+    },
     "Provider Display Order" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2592,6 +2762,16 @@
         }
       }
     },
+    "Removes //, #, and /* ... */ prefixes and merges wrapped comment lines." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动去除 //、# 和 /* ... */ 注释前缀并智能合并折行。"
+          }
+        }
+      }
+    },
     "Render Markdown in results" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2609,6 +2789,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "渲染为模板（单色）"
+          }
+        }
+      }
+    },
+    "Replace line breaks with spaces" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "换行符替换为空格"
           }
         }
       }
@@ -3072,6 +3262,16 @@
         }
       }
     },
+    "Smart Query & Input" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智能查询与输入"
+          }
+        }
+      }
+    },
     "Smart Translation" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3150,6 +3350,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "朗读原文"
+          }
+        }
+      }
+    },
+    "Split code identifiers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动拆分代码标识符"
           }
         }
       }
@@ -3241,6 +3451,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止朗读"
+          }
+        }
+      }
+    },
+    "Stopped" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止"
+          }
+        }
+      }
+    },
+    "Strip code comment symbols" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去除代码注释符号"
+          }
+        }
+      }
+    },
+    "Study" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精读"
           }
         }
       }
@@ -3483,6 +3723,16 @@
         }
       }
     },
+    "Text exceeds the %lld-character limit for this TTS provider." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文本超出当前朗读服务的 %lld 字符上限。"
+          }
+        }
+      }
+    },
     "The uploaded image will be deleted. You can choose another image any time." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3717,6 +3967,26 @@
         }
       }
     },
+    "UK" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "英"
+          }
+        }
+      }
+    },
+    "Unexpected response Content-Type: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "意外的响应 Content-Type：%@"
+          }
+        }
+      }
+    },
     "Unified API for 200+ models, requires API Key" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3809,6 +4079,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上传"
+          }
+        }
+      }
+    },
+    "US" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "美"
           }
         }
       }

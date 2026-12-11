@@ -145,10 +145,17 @@ struct PopupView: View {
             {
                 let lang = coordinator.detectedLanguage ?? Defaults[.sourceLanguage]
                 tts.speak(MarkdownSupport.speakableText(coordinator.sourceText), language: lang)
+            } else {
+                handleWordAutoPlayIfNeeded()
             }
         }
         .onChange(of: coordinator.translationGeneration) { _, _ in
             expandedProviders = Set(coordinator.activeSlots.map(\.id))
+            if coordinator.isRestoredSession {
+                autoPlayedGeneration = coordinator.translationGeneration
+            } else {
+                handleWordAutoPlayIfNeeded()
+            }
         }
         .onChange(of: coordinator.copiedProviderID) { _, providerID in
             guard let providerID else { return }
@@ -287,11 +294,18 @@ struct PopupView: View {
                                     isCopyFeedbackActive: coordinator.copiedProviderID == provider.id,
                                     copyFeedbackGeneration: coordinator.copyFeedbackGeneration,
                                     displayIndex: index,
+                                    queryMode: coordinator.effectiveQueryMode(for: provider),
+                                    dictionaryHeadword: coordinator.dictionaryHeadword,
+                                    sourceLanguage: coordinator.currentQueryRoute?.sourceLanguage ?? coordinator.detectedLanguage,
+                                    canStop: coordinator.canStopProvider(provider.id),
                                     onCopy: {
                                         coordinator.copyResult(forProviderID: provider.id)
                                     },
                                     onTranslate: {
                                         coordinator.translateProvider(provider)
+                                    },
+                                    onStop: {
+                                        coordinator.stopProvider(provider.id)
                                     },
                                     onRetry: {
                                         coordinator.retryProvider(provider)
@@ -455,6 +469,24 @@ struct PopupView: View {
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(source, forType: .string) else { return }
         onDismiss?()
+    }
+
+    private func handleWordAutoPlayIfNeeded() {
+        guard let tts = ttsCoordinator,
+              coordinator.isSingleEnglishDictionaryWord,
+              let headword = coordinator.dictionaryHeadword
+        else { return }
+
+        let language = coordinator.currentQueryRoute?.sourceLanguage ?? "en"
+        if tts.autoPlayWordIfEligible(
+            headword,
+            language: language,
+            isDictionaryWord: true,
+            generation: coordinator.translationGeneration,
+            isRestoredSession: coordinator.isRestoredSession
+        ) {
+            autoPlayedGeneration = coordinator.translationGeneration
+        }
     }
 
     private func handleAutoPlay(states: [String: TranslationCoordinator.ProviderState]) {

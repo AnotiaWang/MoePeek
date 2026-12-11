@@ -159,16 +159,41 @@ struct PopupPanelLayoutTests {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         controller.showAtCursor()
-        for _ in 0..<100 where !coordinator.allFinished {
+        let finishDeadline = ContinuousClock.now + .seconds(5)
+        while !coordinator.allFinished, ContinuousClock.now < finishDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(coordinator.allFinished)
-        try await Task.sleep(for: .milliseconds(300))
+
+        let visiblePanelHeight = {
+            NSApp.windows.compactMap { $0 as? PopupPanel }.first(where: \.isVisible)?.frame.height
+        }
+        let settleDeadline = ContinuousClock.now + .seconds(2)
+        var lastCount = probe.heights.count
+        var lastHeight = visiblePanelHeight()
+        var stableSince = ContinuousClock.now
+        while ContinuousClock.now < settleDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+            let currentCount = probe.heights.count
+            let currentHeight = visiblePanelHeight()
+            if currentCount == lastCount, currentHeight == lastHeight {
+                if ContinuousClock.now - stableSince >= .milliseconds(400) {
+                    break
+                }
+            } else {
+                lastCount = currentCount
+                lastHeight = currentHeight
+                stableSince = ContinuousClock.now
+            }
+        }
         let settledCount = probe.heights.count
-        try await Task.sleep(for: .milliseconds(100))
+        let settledHeight = visiblePanelHeight()
+        try await Task.sleep(for: .milliseconds(150))
+        let finalHeight = visiblePanelHeight()
         #expect(controller.isVisible)
         #expect(probe.heights.count <= 30, "Resize history: \(probe.heights)")
-        #expect(probe.heights.count == settledCount)
+        #expect(probe.heights.count == settledCount, "Resize history: \(probe.heights)")
+        #expect(finalHeight == settledHeight)
         #expect(!probe.resizedDuringViewUpdate, "Automatic resizing reentered AppKit from a SwiftUI update action")
         if baselineHeight == 350 {
             #expect(!probe.heights.isEmpty, "Long results must still grow the popup")

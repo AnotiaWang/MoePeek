@@ -81,9 +81,18 @@ struct AnthropicProvider: ReasoningTranslationProvider {
             throw TranslationError.missingAPIKey
         }
 
-        let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
+        let messages = resolveChatMessages(
+            systemPromptTemplate: Defaults[systemPromptKey],
+            text: text,
+            targetLang: targetLang
+        )
         let effort = Defaults[reasoningEffortKey]
-        let body = Self.requestBody(model: model, systemPrompt: systemPrompt, text: text, maxTokens: Defaults[maxTokensKey], effort: effort)
+        let body = Self.requestBody(
+            model: model,
+            messages: messages,
+            maxTokens: Defaults[maxTokensKey],
+            effort: effort
+        )
 
         var request = URLRequest(url: url)
         request.timeoutInterval = effort.timeout(default: 30)
@@ -95,14 +104,65 @@ struct AnthropicProvider: ReasoningTranslationProvider {
         return request
     }
 
-    static func requestBody(model: String, systemPrompt: String, text: String, maxTokens: Int, effort: ReasoningEffort) -> [String: Any] {
+    static func requestBody(
+        model: String,
+        systemPrompt: String,
+        text: String,
+        maxTokens: Int,
+        effort: ReasoningEffort
+    ) -> [String: Any] {
+        requestBody(
+            model: model,
+            messages: [
+                AIChatMessage(role: .system, content: systemPrompt),
+                AIChatMessage(role: .user, content: text),
+            ],
+            maxTokens: maxTokens,
+            effort: effort
+        )
+    }
+
+    static func requestBody(
+        model: String,
+        messages: [AIChatMessage],
+        maxTokens: Int,
+        effort: ReasoningEffort
+    ) -> [String: Any] {
+        let systemParts = messages
+            .filter { $0.role == .system }
+            .map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var mergedConversation: [AIChatMessage] = []
+        for message in messages where message.role != .system {
+            if let last = mergedConversation.last, last.role == message.role {
+                let mergedContent: String
+                if last.content.isEmpty {
+                    mergedContent = message.content
+                } else if message.content.isEmpty {
+                    mergedContent = last.content
+                } else {
+                    mergedContent = "\(last.content)\n\n\(message.content)"
+                }
+                mergedConversation[mergedConversation.count - 1] = AIChatMessage(
+                    role: last.role,
+                    content: mergedContent
+                )
+            } else {
+                mergedConversation.append(message)
+            }
+        }
+        let conversationMessages = mergedConversation.map(\.dictionaryValue)
+
         var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
             "stream": true,
-            "system": systemPrompt,
-            "messages": [["role": "user", "content": text]],
+            "messages": conversationMessages,
         ]
+        if !systemParts.isEmpty {
+            body["system"] = systemParts.joined(separator: "\n\n")
+        }
         if let budget = effort.anthropicBudget {
             let limit = outputTokenLimit(model: model)
             body["max_tokens"] = min(max(maxTokens, 1), limit - budget) + budget

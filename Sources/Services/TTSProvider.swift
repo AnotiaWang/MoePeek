@@ -53,8 +53,9 @@ protocol TTSProvider: AnyObject, Sendable {
 
 // MARK: - TTS Errors
 
-enum TTSError: LocalizedError {
+enum TTSError: LocalizedError, Equatable, Sendable {
     case unsupportedLanguage(String)
+    case textTooLong(maxLength: Int)
     case networkError(String)
     case playbackFailed(String)
 
@@ -62,6 +63,8 @@ enum TTSError: LocalizedError {
         switch self {
         case let .unsupportedLanguage(lang):
             return String(localized: "Language not supported for TTS: \(lang)")
+        case let .textTooLong(maxLength):
+            return String(localized: "Text exceeds the \(maxLength)-character limit for this TTS provider.")
         case let .networkError(message):
             return String(localized: "TTS network error: \(message)")
         case let .playbackFailed(message):

@@ -20,6 +20,7 @@ struct TTSSettingsView: View {
     @Default(.ttsSpeechRate) private var speechRate
     @Default(.ttsAutoPlaySource) private var autoPlaySource
     @Default(.ttsAutoPlayTarget) private var autoPlayTarget
+    @Default(.ttsAutoPlayWordAudio) private var autoPlayWordAudio
     @Default(.ttsAutoPlayTargetProvider) private var autoPlayTargetProvider
     @Default(.ttsLanguageRates) private var languageRates
 
@@ -118,6 +119,12 @@ struct TTSSettingsView: View {
                         }
                     }
                 }
+
+                Toggle(isOn: $autoPlayWordAudio) {
+                    Text("Auto-pronounce English words in Dictionary mode")
+                    Text("Automatically plays word audio when looking up a single English word. Disabled when Auto-Play Source Text is active.")
+                }
+                .disabled(autoPlaySource)
 
                 DisclosureGroup("Per-Language Rate", isExpanded: $isLanguageRatesExpanded) {
                     ForEach(SupportedLanguages.all, id: \.code) { lang in

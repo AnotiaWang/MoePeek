@@ -97,4 +97,23 @@ import Testing
     @Test func listItemContinuationGetsHardBreak() {
         #expect(MarkdownSupport.hardenLineBreaks("- a\n续行") == "- a  \n续行")
     }
+
+    @Test func detectsDictionarySingleAsteriskEmphasisSafely() {
+        #expect(MarkdownSupport.hasDictionaryEmphasis("（她有一头*乌黑发亮的*长发。）"))
+        #expect(MarkdownSupport.hasDictionaryEmphasis("（*渡鸦*常常与民间传说联系在一起。）"))
+        #expect(MarkdownSupport.hasDictionaryEmphasis("(She has long *glossy black* hair.)"))
+        #expect(MarkdownSupport.hasDictionaryEmphasis("（*吃*）"))
+
+        #expect(!MarkdownSupport.hasDictionaryEmphasis("2*3*4 = 24"))
+        #expect(!MarkdownSupport.hasDictionaryEmphasis("a * b * c"))
+        #expect(!MarkdownSupport.hasDictionaryEmphasis("*unclosed emphasis"))
+        #expect(!MarkdownSupport.hasDictionaryEmphasis("**bold only**"))
+    }
+
+    @Test func stripsDictionaryEmphasisForSpeechWithoutBreakingArithmetic() {
+        #expect(MarkdownSupport.plainText(from: "（她有一头*乌黑发亮的*长发。）") == "（她有一头乌黑发亮的长发。）")
+        #expect(MarkdownSupport.speakableText("（她有一头*乌黑发亮的*长发。）") == "（她有一头乌黑发亮的长发。）")
+        #expect(MarkdownSupport.plainText(from: "2*3*4 = 24") == "2*3*4 = 24")
+        #expect(MarkdownSupport.speakableText("2*3*4 plain") == "2*3*4 plain")
+    }
 }

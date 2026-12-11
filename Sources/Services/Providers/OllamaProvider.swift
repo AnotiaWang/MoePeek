@@ -53,16 +53,20 @@ struct OllamaProvider: ReasoningTranslationProvider {
                         )
                     }
 
-                    guard let url = URL(string: "\(baseURL)/v1/chat/completions") else {
+                    guard let endpoint = OpenAIEndpoint(rawURL: baseURL) else {
                         throw TranslationError.invalidURL
                     }
 
-                    let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
+                    let messages = resolveChatMessages(
+                        systemPromptTemplate: Defaults[systemPromptKey],
+                        text: text,
+                        targetLang: targetLang
+                    )
 
                     let effort = Defaults[reasoningEffortKey]
-                    let body = openAIChatBody(model: model, systemPrompt: systemPrompt, text: text, effort: effort)
+                    let body = openAIChatBody(model: model, messages: messages, effort: effort)
 
-                    var request = URLRequest(url: url)
+                    var request = URLRequest(url: endpoint.chatCompletionsURL)
                     request.timeoutInterval = effort.timeout(default: 60)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -89,7 +93,7 @@ struct OllamaProvider: ReasoningTranslationProvider {
         AnyView(LocalLLMSettingsView(
             config: LocalLLMSettingsConfig(
                 baseURLPlaceholder: "http://localhost:11434",
-                serverCheckPath: "/api/tags",
+                serverCheckURL: { Self.apiTagsURL(from: $0) },
                 providerName: "Ollama",
                 downloadURL: "https://ollama.com",
                 downloadLabel: "Download Ollama"
@@ -103,9 +107,57 @@ struct OllamaProvider: ReasoningTranslationProvider {
         ))
     }
 
+    /// Strips OpenAI-compatible path suffixes (`/v1/chat/completions`, `/chat/completions`, `/v1`)
+    /// so Ollama's native endpoints (such as `/api/tags`) resolve against the server root.
+    static func normalizedRootURL(from rawURL: String) -> URL? {
+        normalizedRootComponents(from: rawURL)?.url
+    }
+
+    /// Resolves Ollama's native `/api/tags` endpoint from a base URL or OpenAI-compatible URL.
+    static func apiTagsURL(from rawURL: String) -> URL? {
+        guard var components = normalizedRootComponents(from: rawURL) else {
+            return nil
+        }
+        components.path += "/api/tags"
+        return components.url
+    }
+
+    private static func normalizedRootComponents(from rawURL: String) -> URLComponents? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host,
+              !host.isEmpty
+        else {
+            return nil
+        }
+
+        components.fragment = nil
+
+        var normalizedPath = components.path
+        while normalizedPath.hasSuffix("/") {
+            normalizedPath.removeLast()
+        }
+
+        let suffixes = ["/v1/chat/completions", "/chat/completions", "/v1", "/api/tags"]
+        let lowerPath = normalizedPath.lowercased()
+        for suffix in suffixes where lowerPath.hasSuffix(suffix) {
+            normalizedPath = String(normalizedPath.dropLast(suffix.count))
+            while normalizedPath.hasSuffix("/") {
+                normalizedPath.removeLast()
+            }
+            break
+        }
+
+        components.path = normalizedPath
+        return components
+    }
+
     /// Fetch available models from Ollama's native API.
     func fetchModels() async throws -> [String] {
-        guard let url = URL(string: "\(resolvedBaseURL)/api/tags") else {
+        guard let url = Self.apiTagsURL(from: resolvedBaseURL) else {
             throw TranslationError.invalidURL
         }
 

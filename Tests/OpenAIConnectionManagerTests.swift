@@ -37,6 +37,29 @@ import Testing
         #expect(!manager.isTestingConnection)
     }
 
+    @Test func fullChatCompletionsURLNormalizesForFetchModelsAndTestConnectionWithDualAuth() async {
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let manager = OpenAIConnectionManager(session: session)
+
+        await manager.fetchModels(
+            baseURL: "https://router.requesty.ai/v1/chat/completions",
+            apiKey: "test-key"
+        )
+        #expect(manager.fetchedModels == ["openai/gpt-4o-mini", "openai/gpt-4.1-mini"].sorted())
+        #expect(manager.modelFetchError == nil)
+
+        await manager.testConnection(
+            baseURL: "https://router.requesty.ai/v1/chat/completions",
+            apiKey: "test-key",
+            model: "openai/gpt-4o-mini"
+        )
+        guard case .success = manager.testResult else {
+            Issue.record("Expected full /chat/completions URL testConnection to succeed, got: \(String(describing: manager.testResult))")
+            return
+        }
+    }
+
     private func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RequestyTestURLProtocol.self]
@@ -51,8 +74,21 @@ private final class RequestyTestURLProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         do {
             let url = try #require(request.url)
+            if request.httpMethod == "GET" {
+                #expect(url.absoluteString == "https://router.requesty.ai/v1/models")
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+                #expect(request.value(forHTTPHeaderField: "api-key") == "test-key")
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                let modelsBody = #"{"data":[{"id":"openai/gpt-4o-mini"},{"id":"openai/gpt-4.1-mini"}]}"#
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(modelsBody.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
+
             #expect(url.absoluteString == "https://router.requesty.ai/v1/chat/completions")
             #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "api-key") == request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: ""))
             let bodyData: Data
             if let data = request.httpBody {
                 bodyData = data

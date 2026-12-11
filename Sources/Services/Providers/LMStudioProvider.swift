@@ -53,16 +53,20 @@ struct LMStudioProvider: ReasoningTranslationProvider {
                         )
                     }
 
-                    guard let url = URL(string: "\(baseURL)/chat/completions") else {
+                    guard let endpoint = OpenAIEndpoint(rawURL: baseURL) else {
                         throw TranslationError.invalidURL
                     }
 
-                    let systemPrompt = resolveSystemPrompt(template: Defaults[systemPromptKey], targetLang: targetLang)
+                    let messages = resolveChatMessages(
+                        systemPromptTemplate: Defaults[systemPromptKey],
+                        text: text,
+                        targetLang: targetLang
+                    )
 
                     let effort = Defaults[reasoningEffortKey]
-                    let body = openAIChatBody(model: model, systemPrompt: systemPrompt, text: text, effort: effort)
+                    let body = openAIChatBody(model: model, messages: messages, effort: effort)
 
-                    var request = URLRequest(url: url)
+                    var request = URLRequest(url: endpoint.chatCompletionsURL)
                     request.timeoutInterval = effort.timeout(default: 60)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -89,7 +93,7 @@ struct LMStudioProvider: ReasoningTranslationProvider {
         AnyView(LocalLLMSettingsView(
             config: LocalLLMSettingsConfig(
                 baseURLPlaceholder: "http://localhost:1234/v1",
-                serverCheckPath: "/models",
+                serverCheckURL: { Self.modelsURL(from: $0) },
                 providerName: "LM Studio",
                 downloadURL: "https://lmstudio.ai",
                 downloadLabel: "Download LM Studio"
@@ -103,9 +107,14 @@ struct LMStudioProvider: ReasoningTranslationProvider {
         ))
     }
 
+    /// Resolves LM Studio's OpenAI-compatible `/models` endpoint via `OpenAIEndpoint`.
+    static func modelsURL(from rawURL: String) -> URL? {
+        OpenAIEndpoint(rawURL: rawURL)?.modelsURL
+    }
+
     /// Fetch available models from LM Studio's OpenAI-compatible `/models` endpoint.
     func fetchModels() async throws -> [String] {
-        guard let url = URL(string: "\(resolvedBaseURL)/models") else {
+        guard let url = Self.modelsURL(from: resolvedBaseURL) else {
             throw TranslationError.invalidURL
         }
 

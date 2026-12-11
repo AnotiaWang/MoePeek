@@ -12,8 +12,13 @@ struct ProviderResultCard: View {
     let isCopyFeedbackActive: Bool
     let copyFeedbackGeneration: Int
     var displayIndex: Int? = nil
+    var queryMode: QueryMode = .translation
+    var dictionaryHeadword: String? = nil
+    var sourceLanguage: String? = nil
+    var canStop: Bool = false
     var onCopy: (() -> Void)?
     var onTranslate: (() -> Void)?
+    var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var attachments: [String: SourceImageAttachment] = [:]
     @State private var isCopyPulsing = false
@@ -47,11 +52,12 @@ struct ProviderResultCard: View {
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 0) {
             // Header — always visible
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 header
                 if let reasoning, let duration = reasoning.duration, reasoningDisplay != .off {
                     reasoningChip(reasoning, duration: duration)
                 }
+                headerActionButton
             }
             .padding(.horizontal, 8)
             .background(isHeaderHovered ? Color.primary.opacity(0.05) : .clear)
@@ -147,9 +153,11 @@ struct ProviderResultCard: View {
 
                 Text(provider.displayName)
                     .font(.subheadline.weight(.medium))
-                    .lineLimit(reasoning != nil && reasoningDisplay != .off ? 1 : nil)
+                    .lineLimit(constrainsTitleToSingleLine ? 1 : nil)
 
-                Spacer()
+                QueryModeBadge(mode: queryMode)
+
+                Spacer(minLength: 4)
 
                 statusIndicator
             }
@@ -166,6 +174,36 @@ struct ProviderResultCard: View {
                     isHeaderHovered = hovering
                 }
             }
+        }
+    }
+
+    private var constrainsTitleToSingleLine: Bool {
+        queryMode != .translation
+            || canStop
+            || state.isStopped
+            || (reasoning != nil && reasoningDisplay != .off)
+    }
+
+    @ViewBuilder
+    private var headerActionButton: some View {
+        if canStop, let onStop {
+            Button(action: onStop) {
+                Label("Stop", systemImage: "stop.circle.fill")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(PopupIconButtonStyle())
+            .help("Stop")
+            .accessibilityLabel("Stop")
+            .background { InteractiveMarker() }
+        } else if state.isStopped, let onRetry {
+            Button(action: onRetry) {
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(PopupIconButtonStyle())
+            .help("Retry")
+            .accessibilityLabel("Retry")
+            .background { InteractiveMarker() }
         }
     }
 
@@ -252,6 +290,18 @@ struct ProviderResultCard: View {
                 .font(.callout)
                 .foregroundStyle(.green)
                 .accessibilityLabel("Completed")
+        case .stopped:
+            HStack(spacing: 3) {
+                Image(systemName: "stop.circle")
+                    .font(.caption)
+                Text("Stopped")
+                    .font(.caption2.weight(.medium))
+            }
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Stopped")
         case .truncated:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.callout)
@@ -300,12 +350,14 @@ struct ProviderResultCard: View {
                     .foregroundStyle(.secondary)
             }
         case let .streaming(partial):
-            resultContent(partial, isCompleted: false)
+            resultContent(partial, isSettled: false)
         case let .completed(text):
-            resultContent(text, isCompleted: true)
+            resultContent(text, isSettled: true)
+        case let .stopped(partial):
+            resultContent(partial, isSettled: true)
         case let .truncated(partial):
             VStack(alignment: .leading, spacing: 4) {
-                resultContent(partial, isCompleted: false)
+                resultContent(partial, isSettled: false)
                 translationIssue(TranslationError.outputTokenLimitReached.localizedDescription, color: .orange)
             }
         case let .error(message):
@@ -333,19 +385,40 @@ struct ProviderResultCard: View {
         .background { InteractiveMarker() }
     }
 
-    private func resultContent(_ text: String, isCompleted: Bool) -> some View {
-        let canSpeak = isCompleted
-        let offersMarkdown = isCompleted && renderMarkdownResults && MarkdownSupport.looksLikeMarkdown(text)
+    private func resultContent(_ text: String, isSettled: Bool) -> some View {
+        let canSpeak = isSettled
+        let looksLikeMarkdown = MarkdownSupport.looksLikeMarkdown(text)
+            || (queryMode == .dictionary && MarkdownSupport.hasDictionaryEmphasis(text))
+        let offersMarkdown = isSettled && renderMarkdownResults && looksLikeMarkdown
         let hasAttachments = offersMarkdown && attachments.keys.contains { SourceAttachmentReference.references($0, in: text) }
         let viewMode = (resultViewMode == .rich && !hasAttachments) ? .rendered : resultViewMode
+        let displayedViewMode: ResultViewMode = offersMarkdown ? viewMode : .source
         let font = Font.popup(name: fontName, size: CGFloat(fontSize))
         let spokenText = MarkdownSupport.speakableText(text)
+        let showsDictionaryHeadword = DictionaryHeadwordPolicy.shouldDisplayHeadword(
+            dictionaryHeadword,
+            mode: queryMode,
+            sourceLanguage: sourceLanguage
+        ) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: PopupMetrics.dictionaryResultsTopInset) {
+            if showsDictionaryHeadword, let dictionaryHeadword {
+                DictionaryHeadwordView(
+                    headword: dictionaryHeadword,
+                    sourceLanguage: sourceLanguage
+                )
+            }
+
             Group {
                 if offersMarkdown && viewMode != .source {
-                    MarkdownResultView(text: text, font: font, attachments: attachments, showsAttachments: viewMode == .rich)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MarkdownResultView(
+                        text: text,
+                        font: font,
+                        attachments: attachments,
+                        showsAttachments: viewMode == .rich,
+                        highlightsEmphasis: queryMode == .dictionary
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Text(text)
                         .font(font)
@@ -354,6 +427,11 @@ struct ProviderResultCard: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+            .phaseAnimator([1.0, 0.0], trigger: displayedViewMode) { content, opacity in
+                content.opacity(reduceMotion ? 1.0 : opacity)
+            } animation: { opacity in
+                (reduceMotion || opacity == 0.0) ? nil : .easeInOut(duration: 0.2)
             }
             .contextMenu {
                 if let onCopy {

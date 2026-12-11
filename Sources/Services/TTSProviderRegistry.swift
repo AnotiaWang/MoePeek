@@ -24,6 +24,7 @@ final class TTSProviderRegistry {
 
     static func builtIn() -> TTSProviderRegistry {
         TTSProviderRegistry(providers: [
+            YoudaoAudioTTSProvider(),
             AppleTTSProvider(),
         ])
     }

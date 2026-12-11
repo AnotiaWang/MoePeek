@@ -35,6 +35,12 @@ enum PopupMetrics {
     static let iconButtonSize: CGFloat = 24
     /// Minimum readable font size for secondary labels inside the popup.
     static let minimumReadableFontSize: CGFloat = 10
+    /// Vertical gap between a dictionary card's 24pt headword and the results body below it.
+    static let dictionaryResultsTopInset: CGFloat = 6
+    /// Display font size for dictionary-mode short headwords.
+    static let dictionaryHeadwordFontSize: CGFloat = 24
+    /// Minimum height for compact US/UK pronunciation capsule triggers.
+    static let pronunciationCapsuleMinHeight: CGFloat = 21
 }
 
 /// A floating, non-activating panel for showing translation results near the cursor.
